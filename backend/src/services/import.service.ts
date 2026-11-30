@@ -443,6 +443,10 @@ export async function updateTransactionDescription(
  * a category is never read into the update and never overwritten — the write
  * itself is also guarded with `spendingCategory: null`, so a row categorized
  * between the read and the write (another tab, a click) keeps what it was given.
+ *
+ * Single-use per plan: the run is claimed by stamping `autoCategorizedAt` with
+ * a conditional update, so two clicks (or two tabs) can't both get through. If
+ * the run itself then fails, the claim is released so the user can try again.
  */
 export async function autoCategorizeUncategorized(planId: string, userId: string) {
   const plan = await prisma.spendingPlan.findFirst({
@@ -451,6 +455,23 @@ export async function autoCategorizeUncategorized(planId: string, userId: string
   });
   if (!plan) throw new AppError("Spending plan not found", 404);
 
+  const claimed = await prisma.spendingPlan.updateMany({
+    where: { id: planId, userId, autoCategorizedAt: null },
+    data: { autoCategorizedAt: new Date() },
+  });
+  if (claimed.count === 0) {
+    throw new AppError("Auto-categorize has already been run for this plan", 409);
+  }
+
+  try {
+    return await runAutoCategorize(planId, userId);
+  } catch (err) {
+    await prisma.spendingPlan.update({ where: { id: planId }, data: { autoCategorizedAt: null } });
+    throw err;
+  }
+}
+
+async function runAutoCategorize(planId: string, userId: string) {
   const uncategorized = await prisma.transaction.findMany({
     where: { import: { spendingPlanId: planId }, spendingCategory: null, deletedAt: null },
     select: { id: true, description: true, type: true },
@@ -657,6 +678,9 @@ export async function deleteAllTransactions(planId: string, userId: string): Pro
   await prisma.transaction.deleteMany({
     where: { import: { spendingPlanId: planId } },
   });
+  // With every transaction gone, nothing on this plan has been auto-categorized
+  // any more — let the single-use Auto-Categorize button work again.
+  await prisma.spendingPlan.update({ where: { id: planId }, data: { autoCategorizedAt: null } });
 
   // No-op once everything's gone (zero income transactions left), but keeps
   // this consistent with every other mutation path rather than special-cased.

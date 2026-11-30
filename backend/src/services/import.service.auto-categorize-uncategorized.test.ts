@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * category between the read and the write.
  */
 const mockPrisma = {
-  spendingPlan: { findFirst: vi.fn() },
-  transaction: { findMany: vi.fn(), updateMany: vi.fn() },
+  spendingPlan: { findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+  transaction: { findMany: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   categoryMapping: { findMany: vi.fn() },
   $transaction: vi.fn(),
 };
@@ -19,7 +19,7 @@ vi.mock("./net-income.service.js", () => ({
   recomputeNetIncomeForPlans: vi.fn(),
 }));
 
-const { autoCategorizeUncategorized } = await import("./import.service.js");
+const { autoCategorizeUncategorized, deleteAllTransactions } = await import("./import.service.js");
 
 const USER = "user-1";
 const PLAN = "plan-1";
@@ -34,6 +34,8 @@ const writes = () => mockPrisma.$transaction.mock.calls[0][0] as Write[];
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.spendingPlan.findFirst.mockResolvedValue({ id: PLAN });
+  mockPrisma.spendingPlan.updateMany.mockResolvedValue({ count: 1 }); // the single-use claim succeeds
+  mockPrisma.spendingPlan.update.mockResolvedValue({});
   mockPrisma.categoryMapping.findMany.mockResolvedValue([]);
   mockPrisma.transaction.updateMany.mockImplementation((args) => ({ __args: args }));
   mockPrisma.$transaction.mockResolvedValue([]);
@@ -120,6 +122,37 @@ describe("autoCategorizeUncategorized", () => {
     expect(result.transfers).toBe(0);
   });
 
+  it("is single-use: claims the plan with a conditional update before touching anything", async () => {
+    mockPrisma.transaction.findMany.mockResolvedValue([]);
+    await autoCategorizeUncategorized(PLAN, USER);
+
+    expect(mockPrisma.spendingPlan.updateMany).toHaveBeenCalledWith({
+      where: { id: PLAN, userId: USER, autoCategorizedAt: null },
+      data: { autoCategorizedAt: expect.any(Date) },
+    });
+    expect(mockPrisma.spendingPlan.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+      mockPrisma.transaction.findMany.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("refuses a second run (409) and reads/writes no transactions", async () => {
+    mockPrisma.spendingPlan.updateMany.mockResolvedValue({ count: 0 }); // already stamped
+
+    await expect(autoCategorizeUncategorized(PLAN, USER)).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockPrisma.transaction.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("releases the claim if the run fails, so the user can try again", async () => {
+    mockPrisma.transaction.findMany.mockRejectedValue(new Error("db down"));
+
+    await expect(autoCategorizeUncategorized(PLAN, USER)).rejects.toThrow("db down");
+    expect(mockPrisma.spendingPlan.update).toHaveBeenCalledWith({
+      where: { id: PLAN },
+      data: { autoCategorizedAt: null },
+    });
+  });
+
   it("recomputes net income only when income rows were tagged", async () => {
     mockPrisma.transaction.findMany.mockResolvedValue([{ id: "t1", description: "ACME PAYROLL", type: "Credit" }]);
     mockPrisma.categoryMapping.findMany.mockResolvedValue([mapping("acme payroll", "income", "Paycheck / Salary")]);
@@ -131,5 +164,18 @@ describe("autoCategorizeUncategorized", () => {
     mockPrisma.categoryMapping.findMany.mockResolvedValue([]);
     await autoCategorizeUncategorized(PLAN, USER);
     expect(mockRecomputeNetIncome).not.toHaveBeenCalled();
+  });
+});
+
+describe("Reset Plan (deleteAllTransactions)", () => {
+  it("re-enables Auto-Categorize, since nothing on the plan has been auto-categorized any more", async () => {
+    mockPrisma.transaction.deleteMany.mockResolvedValue({ count: 12 });
+
+    await deleteAllTransactions(PLAN, USER);
+
+    expect(mockPrisma.spendingPlan.update).toHaveBeenCalledWith({
+      where: { id: PLAN },
+      data: { autoCategorizedAt: null },
+    });
   });
 });

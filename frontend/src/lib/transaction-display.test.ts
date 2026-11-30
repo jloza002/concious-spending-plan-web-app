@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDateMDY, formatSignedCurrency, sumTransactionAmounts } from "./transaction-display";
+import { formatDateMDY, formatSignedCurrency, sumAsSpending, sumTransactionAmounts } from "./transaction-display";
 
 describe("formatDateMDY", () => {
   it("reformats YYYY-MM-DD as MM/dd/yyyy", () => {
@@ -33,6 +33,25 @@ describe("sumTransactionAmounts", () => {
 
   it("is zero for an empty set", () => {
     expect(sumTransactionAmounts([])).toBe(0);
+  });
+});
+
+describe("sumAsSpending", () => {
+  it("shows spending as a positive total", () => {
+    expect(sumAsSpending([{ amount: -500 }, { amount: -20.25 }])).toBe(520.25);
+  });
+
+  it("subtracts money received from it", () => {
+    expect(sumAsSpending([{ amount: -500 }, { amount: 200 }])).toBe(300);
+  });
+
+  it("goes negative only when more came in than went out", () => {
+    expect(sumAsSpending([{ amount: 3200 }, { amount: -100 }])).toBe(-3100);
+  });
+
+  it("is a plain zero (never -0) when everything nets out", () => {
+    expect(Object.is(sumAsSpending([{ amount: -50 }, { amount: 50 }]), 0)).toBe(true);
+    expect(Object.is(sumAsSpending([]), 0)).toBe(true);
   });
 });
 

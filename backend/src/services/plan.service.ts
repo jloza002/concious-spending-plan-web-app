@@ -407,6 +407,7 @@ interface PlanWithLineItems {
   notes: string | null;
   customTransactionTypes: string[];
   isLocked: boolean;
+  autoCategorizedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
   lineItems: Array<{
@@ -490,6 +491,7 @@ function formatPlanResponse(plan: PlanWithLineItems): SpendingPlan {
     notes: plan.notes ?? null,
     customTransactionTypes: plan.customTransactionTypes,
     isLocked: plan.isLocked,
+    autoCategorizedAt: plan.autoCategorizedAt ? plan.autoCategorizedAt.toISOString() : null,
     lineItems: plan.lineItems.map((item) => ({
       id: item.id,
       spendingPlanId: item.spendingPlanId,

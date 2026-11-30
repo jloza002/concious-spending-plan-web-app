@@ -176,6 +176,9 @@ model SpendingPlan {
   notes                       String?  @db.Text
   customTransactionTypes      String[] @default([]) @map("custom_transaction_types")
   isLocked                    Boolean  @default(false) @map("is_locked")
+  // Set the one time Auto-Categorize is run on this plan's transactions. The
+  // button is single-use per plan; Reset Plan (delete all transactions) clears it.
+  autoCategorizedAt           DateTime? @map("auto_categorized_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")

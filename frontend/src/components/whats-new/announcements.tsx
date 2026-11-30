@@ -277,7 +277,7 @@ function TransactionsUpgradeGraphic() {
       ))}
       <div className="flex items-center justify-between px-3 py-1.5" style={{ background: BEIGE }}>
         <span className="text-[10px] font-sans font-semibold" style={{ color: TEAL }}>Sum transaction total</span>
-        <span className="text-[11px] font-sans font-bold tabular-nums" style={{ color: ORANGE }}>-$520.00</span>
+        <span className="text-[11px] font-sans font-bold tabular-nums" style={{ color: ORANGE }}>$520.00</span>
       </div>
     </div>
   );
@@ -292,7 +292,7 @@ export const ANNOUNCEMENTS: Announcement[] = [
     id: "whats-new:transactions-upgrades:v1",
     title: "More control over your transactions",
     body:
-      "Click a description to read all of it, or the ✎ to rename it — the app learns your wording for next time. Auto-Categorize now asks first and only fills in uncategorized rows. Transfers between your own accounts get a Transfer category that stays out of your plan, you can sum up whatever you've filtered, and restore deleted transactions in bulk. New plans also start with last month's net worth and budget.",
+      "Click a description to read all of it, or the ✎ to rename it — the app learns your wording for next time. Auto-Categorize now asks first, only fills in uncategorized rows, and runs once per plan. Transfers between your own accounts get a Transfer category that stays out of your plan, you can sum up whatever you've filtered, and restore deleted transactions in bulk. New plans also start with last month's net worth and budget.",
     graphic: <TransactionsUpgradeGraphic />,
   },
   {

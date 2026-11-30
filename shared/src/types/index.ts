@@ -22,6 +22,8 @@ export interface SpendingPlan {
   notes: string | null;
   customTransactionTypes: string[];
   isLocked: boolean;
+  /** When Auto-Categorize was run on this plan (single-use), or null if never. */
+  autoCategorizedAt: string | null;
 
   // Line items grouped by section
   lineItems: PlanLineItem[];

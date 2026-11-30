@@ -2,7 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
-import type { Transaction, CsvTransaction, ManualTransactionInput } from "@csp/shared";
+import type { Transaction, CsvTransaction, ManualTransactionInput, SpendingPlan } from "@csp/shared";
 
 /** Fetch transactions for a plan */
 export function useTransactions(planId: string) {
@@ -254,6 +254,13 @@ export function useAutoCategorize(planId: string) {
   return useMutation({
     mutationFn: () =>
       api.post<AutoCategorizeResult>(`/plans/${planId}/auto-categorize-uncategorized`, {}),
+    onSuccess: () => {
+      // Single-use: grey the button out right away instead of waiting for the
+      // plan refetch below, so there's no window where it looks clickable again.
+      queryClient.setQueryData<SpendingPlan>(["plan", planId], (old) =>
+        old ? { ...old, autoCategorizedAt: new Date().toISOString() } : old
+      );
+    },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["transactions", planId] });
       // Tagging deposits as income recomputes the plan's net income server-side.

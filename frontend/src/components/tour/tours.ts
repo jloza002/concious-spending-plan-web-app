@@ -64,16 +64,16 @@ export const TRANSACTIONS_TOUR: TourStep[] = [
   },
   {
     title: "Read and rename descriptions",
-    body: "Click a description to expand it and read all of it. Hover a row and click the ✎ to rename it — the app learns your new wording (and keeps the bank's original), so either one auto-categorizes next time.",
+    body: "Click a description to expand it and read all of it. Hover a row and click the ✎ at the end of the text to rename it — the app learns your new wording (and keeps the bank's original), so either one auto-categorizes next time.",
   },
   {
-    title: "Auto-Categorize asks first",
-    body: "Auto-Categorize only fills in transactions that have no category — anything you've already set stays put — and shows what it will do before it runs. Transfers between your own accounts are marked Transfer and kept out of your plan.",
+    title: "Auto-Categorize asks first, and runs once",
+    body: "Auto-Categorize only fills in transactions that have no category — anything you've already set stays put — and shows what it will do before it runs. It can be used once per plan, then it's greyed out. Transfers between your own accounts are marked Transfer and kept out of your plan.",
   },
   {
     selector: '[data-tour="tx-filters"]',
     title: "Add up what you filtered",
-    body: "With Filters open, click Sum transaction total to see the net total of exactly the rows you've filtered.",
+    body: "With Filters open, click Sum transaction total to add up exactly the rows you've filtered — spending shows as a positive total. The Category filter also has Uncategorized.",
   },
   {
     title: "Account type is now required on import",

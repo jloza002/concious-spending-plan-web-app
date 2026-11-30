@@ -21,6 +21,16 @@ export function sumTransactionAmounts(transactions: { amount: number }[]): numbe
   return cents / 100;
 }
 
+/**
+ * The filtered "Sum transaction total" as the user reads it: money spent counts
+ * as positive and money received subtracts from it — the opposite of the stored
+ * sign convention, so $500 of groceries sums to "$500.00", not "-$500.00".
+ */
+export function sumAsSpending(transactions: { amount: number }[]): number {
+  const net = sumTransactionAmounts(transactions);
+  return net === 0 ? 0 : -net;
+}
+
 /** "$1,234.50" / "-$1,234.50" — always two decimals, sign in front of the symbol. */
 export function formatSignedCurrency(amount: number): string {
   // Round to cents first so a value like -0.004 reads "$0.00", not "-$0.00".

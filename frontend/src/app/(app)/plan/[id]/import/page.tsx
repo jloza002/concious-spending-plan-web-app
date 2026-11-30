@@ -27,7 +27,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { GuidedTour } from "@/components/tour/guided-tour";
 import { TRANSACTIONS_TOUR } from "@/components/tour/tours";
-import { formatDateMDY, formatSignedCurrency, sumTransactionAmounts } from "@/lib/transaction-display";
+import { formatDateMDY, formatSignedCurrency, sumAsSpending } from "@/lib/transaction-display";
 import { TRANSFER_CATEGORY, TRANSFER_LABEL } from "@csp/shared";
 import type { CsvTransaction, Transaction } from "@csp/shared";
 
@@ -507,41 +507,66 @@ function DescriptionCell({ transaction, onSave }: DescriptionCellProps) {
     );
   }
 
+  // The pencil sits right at the end of the text — after the truncated line when
+  // collapsed, and after the last word when expanded — not at the cell's far edge.
+  const pencil = (
+    <button
+      type="button"
+      onClick={startEdit}
+      className="shrink-0 align-baseline text-gray-400 hover:text-[var(--color-orange)] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-xs leading-none"
+      title="Edit description"
+      aria-label="Edit description"
+    >
+      ✎
+    </button>
+  );
+  const badges = (
+    <>
+      {!transaction.isManual && (
+        <span className="shrink-0 text-[9px] px-1 py-0.5 rounded bg-purple-100 text-purple-700 font-medium">imp</span>
+      )}
+      {transaction.isDuplicate && (
+        <span className="shrink-0 text-[9px] px-1 py-0.5 rounded bg-amber-100 text-amber-700 font-medium">dup</span>
+      )}
+      {transaction.isManual && (
+        <span className="shrink-0 text-[9px] px-1 py-0.5 rounded bg-blue-100 text-blue-700 font-medium">man</span>
+      )}
+    </>
+  );
+
   return (
     <div className="min-w-0">
-      <div className="flex items-start gap-1">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded}
-          title={expanded ? "Click to collapse" : "Click to show the full description"}
-          className="min-w-0 flex-1 text-left cursor-pointer"
-        >
-          <span
-            className={`block text-gray-800 text-xs ${expanded ? "whitespace-normal break-words" : "truncate"}`}
+      {expanded ? (
+        <div className="flex items-start gap-1">
+          <p className="min-w-0 flex-1 text-xs text-gray-800 whitespace-normal break-words">
+            <button
+              type="button"
+              onClick={() => setExpanded(false)}
+              aria-expanded
+              title="Click to collapse"
+              className="inline text-left cursor-pointer"
+            >
+              {transaction.description}
+            </button>{" "}
+            {pencil}
+          </p>
+          {badges}
+        </div>
+      ) : (
+        <div className="flex items-center gap-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            aria-expanded={false}
+            title="Click to show the full description"
+            className="min-w-0 text-left cursor-pointer"
           >
-            {transaction.description}
-          </span>
-        </button>
-        {!transaction.isManual && (
-          <span className="shrink-0 mt-0.5 text-[9px] px-1 py-0.5 rounded bg-purple-100 text-purple-700 font-medium">imp</span>
-        )}
-        {transaction.isDuplicate && (
-          <span className="shrink-0 mt-0.5 text-[9px] px-1 py-0.5 rounded bg-amber-100 text-amber-700 font-medium">dup</span>
-        )}
-        {transaction.isManual && (
-          <span className="shrink-0 mt-0.5 text-[9px] px-1 py-0.5 rounded bg-blue-100 text-blue-700 font-medium">man</span>
-        )}
-        <button
-          type="button"
-          onClick={startEdit}
-          className="shrink-0 text-gray-300 hover:text-[var(--color-orange)] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-xs leading-none"
-          title="Edit description"
-          aria-label="Edit description"
-        >
-          ✎
-        </button>
-      </div>
+            <span className="block truncate text-gray-800 text-xs">{transaction.description}</span>
+          </button>
+          {pencil}
+          {badges}
+        </div>
+      )}
       {expanded && transaction.originalDescription && (
         <p className="mt-0.5 text-[10px] text-gray-400 font-sans break-words">
           Bank text: {transaction.originalDescription}
@@ -1335,14 +1360,16 @@ function TypeSelect({ transaction, customTypes, onSelect, onAddType, onDeleteTyp
   }
 
   return (
-    <div ref={ref} className="relative inline-block">
+    // max-w-full + truncate: the table uses a fixed layout, so a long custom type
+    // name must shorten inside its column rather than spill into Account.
+    <div ref={ref} className="relative inline-block max-w-full align-middle">
       <button
         onClick={() => !disabled && setOpen((v) => !v)}
         disabled={disabled}
-        className={`text-xs px-2 py-0.5 rounded-full font-medium transition-all ${typeStyle} ${
+        className={`max-w-full truncate align-middle text-xs px-2 py-0.5 rounded-full font-medium transition-all ${typeStyle} ${
           !disabled ? "hover:ring-2 hover:ring-offset-1 hover:ring-gray-300 cursor-pointer" : "cursor-default"
         }`}
-        title="Click to change type"
+        title={`${current} — click to change type`}
       >
         {current}
       </button>
@@ -1459,6 +1486,10 @@ function SelectAllCheckbox({
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+// Category-filter value for "no category". Not a plain "uncategorized" string,
+// so it can never collide with a category someone actually named that.
+const UNCATEGORIZED_FILTER = "__uncategorized__";
+
 export default function TransactionsPage({
   params,
 }: {
@@ -1567,7 +1598,7 @@ function TransactionsPageContent({ planId }: { planId: string }) {
       result = result.filter((t) => !!t.spendingCategory);
     }
     if (filterCategory) {
-      if (filterCategory === "uncategorized") {
+      if (filterCategory === UNCATEGORIZED_FILTER) {
         result = result.filter((t) => !t.spendingCategory);
       } else {
         result = result.filter((t) => t.spendingSubcategory === filterCategory);
@@ -1750,12 +1781,15 @@ function TransactionsPageContent({ planId }: { planId: string }) {
 
   const uncategorizedCount = transactions?.filter((t) => !t.spendingCategory).length ?? 0;
   const duplicateCount = transactions?.filter((t) => t.isDuplicate).length ?? 0;
-  const filteredTotal = sumTransactionAmounts(filteredTransactions);
+  const alreadyAutoCategorized = !!plan?.autoCategorizedAt;
+  // Spending reads as a positive total here (a sum of purchases is "$500", not
+  // "-$500"); money received subtracts from it. See sumAsSpending.
+  const filteredTotal = sumAsSpending(filteredTransactions);
 
   return (
     <div className="space-y-6">
-      {/* v4: description edit, Auto-Categorize confirmation + Transfer, sum total */}
-      <GuidedTour tourId="transactions" steps={TRANSACTIONS_TOUR} version={4} />
+      {/* v5: pencil position, single-use Auto-Categorize, sum sign, Uncategorized filter */}
+      <GuidedTour tourId="transactions" steps={TRANSACTIONS_TOUR} version={5} />
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -1804,15 +1838,32 @@ function TransactionsPageContent({ planId }: { planId: string }) {
               </Button>
             </span>
           )}
-          {transactions && transactions.length > 0 && uncategorizedCount > 0 && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setShowAutoCategorizeConfirm(true)}
-              disabled={autoCategorize.isPending}
+          {/* Single-use per plan: once run, it stays visible but greyed out
+              (the server enforces this too). Reset Plan re-enables it. */}
+          {transactions && transactions.length > 0 && (uncategorizedCount > 0 || alreadyAutoCategorized) && (
+            <span
+              title={
+                alreadyAutoCategorized
+                  ? `Auto-Categorize was already run for this plan${
+                      plan?.autoCategorizedAt ? ` on ${new Date(plan.autoCategorizedAt).toLocaleDateString()}` : ""
+                    }. Set any remaining categories from the dropdowns.`
+                  : undefined
+              }
             >
-              {autoCategorize.isPending ? "Auto-categorizing…" : "Auto-Categorize"}
-            </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowAutoCategorizeConfirm(true)}
+                disabled={autoCategorize.isPending || alreadyAutoCategorized}
+                className={alreadyAutoCategorized ? "opacity-50 cursor-not-allowed" : undefined}
+              >
+                {autoCategorize.isPending
+                  ? "Auto-categorizing…"
+                  : alreadyAutoCategorized
+                  ? "Auto-Categorized ✓"
+                  : "Auto-Categorize"}
+              </Button>
+            </span>
           )}
           <Button variant="secondary" size="sm" onClick={() => setShowAddTransaction(true)}>+ Add Transaction</Button>
           <span data-tour="tx-import">
@@ -1940,6 +1991,7 @@ function TransactionsPageContent({ planId }: { planId: string }) {
               className="w-full px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-sans focus:outline-none focus:border-[var(--color-orange)] bg-white"
             >
               <option value="">All</option>
+              <option value={UNCATEGORIZED_FILTER}>Uncategorized</option>
               {usedSubcategories.map((sub) => (
                 <option key={sub} value={sub}>{sub}</option>
               ))}
@@ -2002,7 +2054,8 @@ function TransactionsPageContent({ planId }: { planId: string }) {
                   Total of {filteredTransactions.length} transaction{filteredTransactions.length === 1 ? "" : "s"}:
                 </span>
                 <span
-                  className={`font-bold tabular-nums ${filteredTotal < 0 ? "text-[#15302F]" : "text-green-700"}`}
+                  className={`font-bold tabular-nums ${filteredTotal < 0 ? "text-green-700" : "text-[#15302F]"}`}
+                  title="Spending counts as positive; money received subtracts from the total."
                 >
                   {formatSignedCurrency(filteredTotal)}
                 </span>
@@ -2063,7 +2116,12 @@ function TransactionsPageContent({ planId }: { planId: string }) {
             </div>
           )}
           <div className="overflow-x-auto">
-            <table className="w-full text-sm font-sans">
+            {/* table-fixed: column widths come from the header, and Description
+                takes whatever is left. With the default auto layout, one long
+                description stretched the table past its card and clipped the
+                Category column (only visible when that row was in the list).
+                min-w keeps it scrolling, rather than crushing, on a phone. */}
+            <table className="w-full table-fixed min-w-[760px] text-sm font-sans">
               <thead>
                 <tr className="bg-[#15302F]">
                   <th className="px-2 py-2.5 w-8">
@@ -2102,7 +2160,7 @@ function TransactionsPageContent({ planId }: { planId: string }) {
                       />
                     </td>
                     <td className="px-2 py-2 text-xs text-gray-500 whitespace-nowrap w-24 align-top">{formatDateMDY(t.transactionDate)}</td>
-                    <td className="px-2 py-2 max-w-[240px] align-top">
+                    <td className="px-2 py-2 align-top">
                       <DescriptionCell transaction={t} onSave={handleSaveDescription} />
                     </td>
                     <td className="px-2 py-2 w-28">
@@ -2192,7 +2250,7 @@ function TransactionsPageContent({ planId }: { planId: string }) {
                 </div>
               )}
               <div className="overflow-x-auto">
-                <table className="w-full text-sm font-sans">
+                <table className="w-full table-fixed min-w-[560px] text-sm font-sans">
                   <thead>
                     <tr className="bg-gray-100">
                       <th className="px-2 py-2 w-8">
@@ -2229,7 +2287,7 @@ function TransactionsPageContent({ planId }: { planId: string }) {
                           />
                         </td>
                         <td className="px-2 py-2 text-xs text-gray-400 whitespace-nowrap w-24">{formatDateMDY(t.transactionDate)}</td>
-                        <td className="px-2 py-2 text-xs text-gray-400 truncate max-w-xs">{t.description}</td>
+                        <td className="px-2 py-2 text-xs text-gray-400 truncate" title={t.description}>{t.description}</td>
                         <td className="px-2 py-2 text-xs text-right tabular-nums text-gray-400 w-24">
                           ${Math.abs(Number(t.amount)).toLocaleString(undefined, { maximumFractionDigits: 2 })}
                         </td>

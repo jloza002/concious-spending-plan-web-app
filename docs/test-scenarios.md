@@ -583,7 +583,9 @@ batch went live on Test.
 - **Given** a transaction with a long description, truncated in the table
 - **When** clicking the description text
 - **Then** it expands to wrap the full text; clicking again collapses it
-- **When** hovering the row and clicking ✎, typing a new description, and pressing Save (or Enter)
+- **When** hovering the row
+- **Then** the ✎ appears right after the end of the description text (after the "…" when truncated, after the last word when expanded) — not at the far right of the cell
+- **When** clicking ✎, typing a new description, and pressing Save (or Enter)
 - **Then** the row shows the new text immediately and keeps it after a refresh
 - **And** Esc or ✕ cancels without saving; an empty description is rejected
 - **And** expanding a renamed row shows "Bank text: <the original>"
@@ -604,7 +606,18 @@ batch went live on Test.
 - **Then** nothing changes
 - **When** confirming
 - **Then** only previously-uncategorized rows gain categories (a summary banner reports "Categorized N of M"), and every already-categorized row keeps exactly the category it had — even when its description matches a different learned mapping
-- **And** the button is hidden when nothing is uncategorized
+- **And** the button is hidden when nothing is uncategorized and it has never been run
+
+### TX4b — Auto-Categorize runs once per plan (2026-08-08)
+- **Given** a plan where Auto-Categorize has just been confirmed and run
+- **Then** the button immediately reads "Auto-Categorized ✓", is greyed out, and can't be clicked — its tooltip gives the date it ran
+- **And** it stays greyed out after a page refresh, in another tab, and on another device (stored on the plan, not in the browser)
+- **And** even with uncategorized transactions still left (e.g. after a new import), it stays greyed out
+- **And** a direct request to run it again is refused (409) and changes nothing
+- **And** double-clicking Confirm (or two tabs at once) runs it only once
+- **And** a different plan's Auto-Categorize is unaffected
+- **When** using Reset Plan (deletes every transaction) and importing again
+- **Then** Auto-Categorize is available again for that plan
 
 ### TX5 — Add Transaction has an Account dropdown
 - **Given** the "+ Add Transaction" modal
@@ -637,7 +650,10 @@ batch went live on Test.
 - **When** opening Filters
 - **Then** a "Sum transaction total" button is in the filter bar
 - **When** clicking it
-- **Then** it shows "Total of N transactions: $X" — the net of exactly the filtered rows (spending negative, deposits positive)
+- **Then** it shows "Total of N transactions: $X" for exactly the filtered rows, with **spending as a positive number** and money received subtracting from it (revised 2026-08-08 — it used to show spending as negative)
+  - e.g. filtering to Groceries with $350 + $150 spent shows **$500.00**, not -$500.00
+  - e.g. $500 spent and a $200 refund in the filter shows **$300.00**
+  - only when more came in than went out is it negative (shown in green)
 - **And** changing a filter updates the total live; clicking "Hide total" hides it
 
 ### TX9 — Category dropdown polish
@@ -648,6 +664,21 @@ batch went live on Test.
 ### TX10 — Deleted Transactions table matches the Transactions table width
 - **Given** both tables expanded on a wide screen
 - **Then** their left and right edges line up (same max width)
+
+### TX11 — Filter by Uncategorized under Category (2026-08-08)
+- **Given** Filters open on a plan with categorized and uncategorized transactions
+- **When** choosing Category → **Uncategorized**
+- **Then** only transactions with no category are listed, and the "N of M" count matches the header's "N uncategorized"
+- **And** it combines with other filters (e.g. Uncategorized + Account = Checking), and Clear resets it
+- **And** a category someone happens to name "uncategorized" is not confused with this option
+
+### TX12 — The Category column is never clipped (2026-08-08)
+*Regression:* with all transactions showing, the right edge of the category chips (and the ✕ column) was cut off by the table card. Cause: the table used automatic column sizing, so one row with long unbreakable content (a long custom type, description, etc.) widened the whole table past its card. Filtering that row out made it fit, which is why it only appeared with every transaction listed.
+- **Given** a plan containing a row with a very long description and a long, unbroken custom type name
+- **When** showing all transactions on a desktop-width window
+- **Then** every category chip's dashed border is fully visible, the ✕ column is visible, and there is no horizontal scrollbar
+- **And** long descriptions end in "…" inside their column, and a long type name shortens inside the Type column instead of spilling into Account
+- **And** on a narrow window (phone), the table scrolls sideways instead of squeezing columns unreadably
 
 ### PL1 — A new plan carries net worth forward
 - **Given** a previous plan with Assets $42,000, Investments $18,500, Savings $9,200, Debt $6,400

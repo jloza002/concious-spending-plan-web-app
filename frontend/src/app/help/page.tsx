@@ -244,22 +244,27 @@ export default function HelpPage() {
                 <strong>Auto-Categorize</strong>{" "}
                 button does the same for transactions that are still uncategorized: it asks you to confirm
                 first, and it <strong>only fills in transactions with no category</strong>{" "}
-                — anything you&apos;ve already categorized keeps the category you gave it.
+                — anything you&apos;ve already categorized keeps the category you gave it. It can be run{" "}
+                <strong>once per plan</strong>; after that the button is greyed out, and you set anything
+                left over from the category dropdowns. (Reset Plan, which deletes every transaction, makes it
+                available again.)
               </p>
               <p>
                 Dates are shown as <strong>MM/dd/yyyy</strong>.{" "}
                 Click a transaction&apos;s <strong>description</strong>{" "}
-                to expand it and read the whole text. To rename it, click the ✎ pencil that appears when you
-                hover the row — handy for turning &quot;AMZN Mktp US*2K4TT1&quot; into &quot;Amazon&quot;. Once a
+                to expand it and read the whole text. To rename it, click the ✎ pencil that appears right after
+                the description when you hover the row — handy for turning &quot;AMZN Mktp US*2K4TT1&quot; into &quot;Amazon&quot;. Once a
                 transaction has a category, the app learns your new wording as well as the bank&apos;s original, so
                 either one auto-categorizes next time.
               </p>
               <p>
                 Use the <strong>Filters</strong>{" "}
-                button to search by description, date range, category, account type, or status (all /
-                categorized / uncategorized / duplicates). While filters are open, <strong>Sum transaction total</strong>{" "}
-                adds up exactly the transactions you&apos;ve filtered (spending counts as negative, deposits as
-                positive) and keeps itself current as you change the filters. <strong>Reset Plan</strong>{" "}
+                button to search by description, date range, category (including <em>Uncategorized</em>),
+                account type, or status (all / categorized / uncategorized / duplicates). While filters are
+                open, <strong>Sum transaction total</strong>{" "}
+                adds up exactly the transactions you&apos;ve filtered — money spent counts as positive and money
+                received subtracts from it, so $500 of groceries shows as $500 — and keeps itself current as you
+                change the filters. <strong>Reset Plan</strong>{" "}
                 permanently deletes all transactions in the plan.
               </p>
               <p>
@@ -415,8 +420,9 @@ export default function HelpPage() {
                 bank). If yours is worded differently, pick <em>Transfer</em>{" "}
                 from the category dropdown once — the app remembers it for next time.</p>
               <p><strong>Auto-Categorize didn&apos;t change a transaction.</strong>{" "}
-                It only touches transactions that have no category yet. To redo one, set it back to{" "}
-                <em>Uncategorized</em> first, or just choose the category you want.</p>
+                It only touches transactions that have no category yet, and it runs once per plan — the button
+                is greyed out afterward. For anything it missed or got wrong, just choose the category you want
+                from the dropdown.</p>
               <p><strong>Why can&apos;t I click Import anymore?</strong>{" "}An account type is now required before
                 every import. Pick a specific one, or &quot;Use each row&apos;s value from the file&quot; if your
                 CSV already specifies it per row.</p>
