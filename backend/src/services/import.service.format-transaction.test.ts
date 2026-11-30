@@ -32,6 +32,7 @@ function rawRow(overrides: Partial<Record<string, unknown>> = {}) {
     transactionDate: new Date("2026-08-07T00:00:00.000Z"),
     postDate: new Date("2026-08-07T00:00:00.000Z"),
     description: "Paycheck",
+    originalDescription: null,
     originalCategory: null,
     type: "Sale",
     amount: 50,

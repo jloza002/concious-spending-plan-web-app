@@ -21,10 +21,14 @@ import {
   useUpdateTransactionAccountType,
   useDeleteAllTransactions,
   useBulkDeleteTransactions,
+  useBulkRestoreTransactions,
+  useUpdateTransactionDescription,
 } from "@/hooks/use-transactions";
 import { Button } from "@/components/ui/button";
 import { GuidedTour } from "@/components/tour/guided-tour";
 import { TRANSACTIONS_TOUR } from "@/components/tour/tours";
+import { formatDateMDY, formatSignedCurrency, sumTransactionAmounts } from "@/lib/transaction-display";
+import { TRANSFER_CATEGORY, TRANSFER_LABEL } from "@csp/shared";
 import type { CsvTransaction, Transaction } from "@csp/shared";
 
 const SECTION_LABELS: Record<string, string> = {
@@ -136,15 +140,46 @@ function CategorySelect({ transaction, categories, onSelect, onAdd, onDelete, on
 
   // A transaction tagged to a subcategory that no longer exists in this plan is
   // treated as uncategorized — no orphan styling, it just reads "Uncategorized".
+  // Transfer is a system category with no plan line item, so it's never orphaned.
+  const isTransfer = transaction.spendingCategory === TRANSFER_CATEGORY;
   const isOrphaned =
+    !isTransfer &&
     !!transaction.spendingSubcategory &&
     !categories.some((c) => c.label === transaction.spendingSubcategory);
-  const currentLabel = isOrphaned
+  const currentLabel = isTransfer
+    ? TRANSFER_LABEL
+    : isOrphaned
     ? ""
     : transaction.spendingSubcategory ||
       (transaction.spendingCategory ? SECTION_LABELS[transaction.spendingCategory] ?? transaction.spendingCategory : "");
   const isCategorized = !!transaction.spendingCategory && !isOrphaned;
   const isIncomeCategorized = isCategorized && transaction.spendingCategory === "income";
+  // Chip colors by kind, so a transfer or income row reads at a glance in a long table.
+  const kind: "uncategorized" | "fixed" | "income" | "transfer" = !isCategorized
+    ? "uncategorized"
+    : isTransfer
+    ? "transfer"
+    : isIncomeCategorized
+    ? "income"
+    : "fixed";
+  const TRIGGER_STYLES: Record<typeof kind, { chip: string; dot: string }> = {
+    uncategorized: {
+      chip: "border border-dashed border-gray-300 text-gray-400 bg-white hover:border-[var(--color-orange)] hover:text-[var(--color-orange)]",
+      dot: "bg-gray-300",
+    },
+    fixed: {
+      chip: "bg-[#15302F]/[0.07] text-[#15302F] border border-[#15302F]/20 font-medium hover:bg-[#15302F]/[0.12] hover:shadow-sm",
+      dot: "bg-[#15302F]",
+    },
+    income: {
+      chip: "bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium hover:bg-emerald-100/70 hover:shadow-sm",
+      dot: "bg-emerald-500",
+    },
+    transfer: {
+      chip: "bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium hover:bg-indigo-100/70 hover:shadow-sm",
+      dot: "bg-indigo-400",
+    },
+  };
 
   if (addingSection) {
     return (
@@ -186,10 +221,18 @@ function CategorySelect({ transaction, categories, onSelect, onAdd, onDelete, on
       ? incomeOptions.find((o) => o.label === transaction.spendingSubcategory)
       : undefined;
 
-  function renderOption(opt: CategoryOption, flagged = false) {
+  // `system` options (Transfer) have no plan line item behind them, so there is
+  // nothing to rename or delete — edit mode simply doesn't apply to them.
+  function renderOption(opt: CategoryOption, flagged = false, system = false) {
+    const selected =
+      transaction.spendingCategory === opt.section && transaction.spendingSubcategory === opt.label;
+    const editable = editMode && !system;
     return (
-      <div key={opt.value} className="flex items-center hover:bg-[#F5EEE4]">
-        {editMode && renamingId === opt.itemId ? (
+      <div
+        key={opt.value}
+        className={`group/opt flex items-center transition-colors hover:bg-[#F5EEE4] ${selected ? "bg-[#F5EEE4]/70" : ""}`}
+      >
+        {editable && renamingId === opt.itemId ? (
           <form
             className="flex items-center gap-1 flex-1 px-2 py-1"
             onSubmit={async (e) => {
@@ -221,15 +264,18 @@ function CategorySelect({ transaction, categories, onSelect, onAdd, onDelete, on
             <button
               type="button"
               onClick={() => {
-                if (editMode) { setRenamingId(opt.itemId); setRenameValue(opt.label); }
+                if (editable) { setRenamingId(opt.itemId); setRenameValue(opt.label); }
                 else { onSelect(transaction, opt.value); setOpen(false); }
               }}
-              className={`flex-1 text-left text-xs px-3 py-1.5 font-sans truncate ${flagged ? "text-amber-700" : ""}`}
-              title={flagged ? "Not a deposit — retag or clear this category" : undefined}
+              className={`flex-1 min-w-0 text-left text-xs pl-3 pr-2 py-2 font-sans flex items-center gap-2 ${
+                flagged ? "text-amber-700" : selected ? "font-semibold text-[#15302F]" : "text-gray-700"
+              }`}
+              title={flagged ? "Not a deposit — retag or clear this category" : opt.label}
             >
-              {flagged && "⚠ "}{opt.label}
+              <span className="truncate">{flagged && "⚠ "}{opt.label}</span>
+              {selected && !editable && <span className="ml-auto shrink-0 text-[10px] text-[var(--color-orange)]">✓</span>}
             </button>
-            {editMode && (
+            {editable && (
               <>
                 <button
                   type="button"
@@ -262,53 +308,74 @@ function CategorySelect({ transaction, categories, onSelect, onAdd, onDelete, on
         ref={buttonRef}
         type="button"
         onClick={handleToggle}
-        className={`w-full text-xs text-left rounded px-2 py-1.5 font-sans focus:outline-none flex items-center justify-between gap-1 transition-colors ${
-          isIncomeCategorized
-            ? "bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium"
-            : isCategorized
-            ? "bg-[#15302F]/10 text-[#15302F] border border-[#15302F]/20 font-medium"
-            : "border border-gray-200 text-gray-400 bg-white hover:border-gray-300"
-        }`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={currentLabel || "Uncategorized"}
+        className={`w-full text-xs text-left rounded-lg pl-2 pr-1.5 py-1.5 font-sans flex items-center gap-1.5 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-orange)]/40 ${
+          TRIGGER_STYLES[kind].chip
+        } ${open ? "ring-2 ring-[var(--color-orange)]/30" : ""}`}
       >
-        <span className="truncate">{currentLabel || "Uncategorized"}</span>
-        <span className="text-[10px] opacity-50 shrink-0">▾</span>
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${TRIGGER_STYLES[kind].dot}`} aria-hidden="true" />
+        <span className="truncate flex-1">{currentLabel || "Uncategorized"}</span>
+        <span className={`text-[9px] opacity-50 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true">▾</span>
       </button>
 
       {open && menuPos && createPortal(
         <div
           ref={menuRef}
           style={{ position: "fixed", left: menuPos.left, top: menuPos.top, bottom: menuPos.bottom, width: menuPos.width }}
-          className="z-[60] bg-white border border-gray-300 rounded-lg shadow-2xl ring-1 ring-black/5 overflow-hidden"
+          className="z-[60] bg-white border border-gray-200 rounded-xl shadow-xl ring-1 ring-black/5 overflow-hidden"
         >
           {/* Scrollable category list */}
-          <div className="max-h-56 overflow-y-auto" style={{ scrollbarGutter: "stable" }}>
+          <div className="max-h-64 overflow-y-auto" style={{ scrollbarGutter: "stable" }} role="listbox">
             <button
               type="button"
               onClick={() => { onSelect(transaction, ""); setOpen(false); }}
-              className="w-full text-left text-xs px-3 py-1.5 hover:bg-[#F5EEE4] font-sans text-gray-400"
+              className={`w-full text-left text-xs px-3 py-2 hover:bg-[#F5EEE4] font-sans italic flex items-center gap-2 transition-colors ${
+                !isCategorized ? "text-[#15302F] font-semibold not-italic" : "text-gray-400"
+              }`}
             >
               Uncategorized
+              {!isCategorized && <span className="ml-auto text-[10px] text-[var(--color-orange)]">✓</span>}
             </button>
 
-            <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-gray-400 bg-gray-50 border-y border-gray-100">
+            <div className="sticky top-0 z-10 flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-500 bg-gray-50/95 backdrop-blur border-y border-gray-100">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#15302F]" aria-hidden="true" />
               Fixed Costs
             </div>
             {fixedOptions.map((opt) => renderOption(opt))}
 
-            <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-gray-400 bg-gray-50 border-y border-gray-100">
+            <div className="sticky top-0 z-10 flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-500 bg-gray-50/95 backdrop-blur border-y border-gray-100">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
               Income
             </div>
             {isDeposit ? (
               incomeOptions.length > 0 ? (
                 incomeOptions.map((opt) => renderOption(opt))
               ) : (
-                <div className="px-3 py-1.5 text-xs text-gray-400 italic font-sans">No income categories yet</div>
+                <div className="px-3 py-2 text-xs text-gray-400 italic font-sans">No income categories yet</div>
               )
             ) : assignedIncomeOption ? (
               renderOption(assignedIncomeOption, true)
             ) : (
-              <div className="px-3 py-1.5 text-xs text-gray-400 italic font-sans">Income applies to deposits only</div>
+              <div className="px-3 py-2 text-xs text-gray-400 italic font-sans">Income applies to deposits only</div>
             )}
+
+            {/* System category: money moving between your own accounts. Available
+                for both the outgoing and incoming leg, and kept out of the plan. */}
+            <div className="sticky top-0 z-10 flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-500 bg-gray-50/95 backdrop-blur border-y border-gray-100">
+              <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" aria-hidden="true" />
+              Transfer
+            </div>
+            {renderOption({
+              value: `${TRANSFER_CATEGORY}:${TRANSFER_LABEL}`,
+              label: TRANSFER_LABEL,
+              itemId: TRANSFER_CATEGORY,
+              section: TRANSFER_CATEGORY,
+            }, false, true)}
+            <div className="px-3 pb-2 text-[10px] text-gray-400 font-sans leading-snug">
+              Moving money between your own accounts. Not counted in your plan.
+            </div>
           </div>
 
           {/* Fixed footer — always visible regardless of scroll */}
@@ -357,6 +424,128 @@ function CategorySelect({ transaction, categories, onSelect, onAdd, onDelete, on
           )}
         </div>,
         document.body
+      )}
+    </div>
+  );
+}
+
+// ─── Description cell ─────────────────────────────────────────────────────────
+
+interface DescriptionCellProps {
+  transaction: Transaction;
+  onSave: (transactionId: string, description: string) => Promise<void>;
+}
+
+/**
+ * Click the text to expand it and read the whole description; click the pencil
+ * (or "Edit" once expanded) to rename it. Saving a new wording also teaches the
+ * category memory, so a cleaned-up name keeps auto-categorizing next time.
+ */
+function DescriptionCell({ transaction, onSave }: DescriptionCellProps) {
+  const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(transaction.description);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  function startEdit() {
+    setDraft(transaction.description);
+    setError("");
+    setEditing(true);
+  }
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    const next = draft.trim();
+    if (!next) return setError("Description can't be empty.");
+    if (next === transaction.description) return setEditing(false);
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(transaction.id, next);
+      setEditing(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't save the description.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (editing) {
+    return (
+      <form onSubmit={save} className="space-y-1">
+        <div className="flex items-center gap-1">
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") setEditing(false); }}
+            maxLength={500}
+            disabled={saving}
+            aria-label="Description"
+            className="flex-1 min-w-0 text-xs border border-[var(--color-orange)] rounded px-2 py-1 font-sans focus:outline-none bg-white"
+            autoFocus
+          />
+          <button
+            type="submit"
+            disabled={saving || !draft.trim()}
+            className="text-xs font-medium text-[var(--color-orange)] hover:opacity-70 disabled:opacity-40 shrink-0"
+          >
+            {saving ? "…" : "Save"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditing(false)}
+            disabled={saving}
+            className="text-xs text-gray-400 hover:text-gray-600 shrink-0"
+            aria-label="Cancel editing"
+          >
+            ✕
+          </button>
+        </div>
+        {error && <p className="text-[10px] text-red-500 font-sans">{error}</p>}
+      </form>
+    );
+  }
+
+  return (
+    <div className="min-w-0">
+      <div className="flex items-start gap-1">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          title={expanded ? "Click to collapse" : "Click to show the full description"}
+          className="min-w-0 flex-1 text-left cursor-pointer"
+        >
+          <span
+            className={`block text-gray-800 text-xs ${expanded ? "whitespace-normal break-words" : "truncate"}`}
+          >
+            {transaction.description}
+          </span>
+        </button>
+        {!transaction.isManual && (
+          <span className="shrink-0 mt-0.5 text-[9px] px-1 py-0.5 rounded bg-purple-100 text-purple-700 font-medium">imp</span>
+        )}
+        {transaction.isDuplicate && (
+          <span className="shrink-0 mt-0.5 text-[9px] px-1 py-0.5 rounded bg-amber-100 text-amber-700 font-medium">dup</span>
+        )}
+        {transaction.isManual && (
+          <span className="shrink-0 mt-0.5 text-[9px] px-1 py-0.5 rounded bg-blue-100 text-blue-700 font-medium">man</span>
+        )}
+        <button
+          type="button"
+          onClick={startEdit}
+          className="shrink-0 text-gray-300 hover:text-[var(--color-orange)] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-xs leading-none"
+          title="Edit description"
+          aria-label="Edit description"
+        >
+          ✎
+        </button>
+      </div>
+      {expanded && transaction.originalDescription && (
+        <p className="mt-0.5 text-[10px] text-gray-400 font-sans break-words">
+          Bank text: {transaction.originalDescription}
+        </p>
       )}
     </div>
   );
@@ -511,9 +700,13 @@ function ImportModal({ onClose, onImport, isImporting, existingTransactions }: I
 
   // Flag each parsed row as duplicate based on existing transactions in the plan
   const rowIsDuplicate = useMemo(() => {
+    // A row whose description was edited is still a duplicate when the bank's
+    // original wording is imported again, so both texts count.
     const existingKeys = new Set(
-      existingTransactions.map(
-        (t) => `${t.transactionDate}|${t.description}|${Number(t.amount).toFixed(2)}`
+      existingTransactions.flatMap((t) =>
+        [t.description, t.originalDescription]
+          .filter((d): d is string => !!d)
+          .map((d) => `${t.transactionDate}|${d}|${Number(t.amount).toFixed(2)}`)
       )
     );
     return parsedRows.map(
@@ -814,7 +1007,7 @@ function ImportModal({ onClose, onImport, isImporting, existingTransactions }: I
                               <span className="text-emerald-600 text-[10px]">●</span>
                             )}
                           </td>
-                          <td className="px-3 py-1.5 text-xs text-gray-500 whitespace-nowrap">{row.transactionDate}</td>
+                          <td className="px-3 py-1.5 text-xs text-gray-500 whitespace-nowrap">{formatDateMDY(row.transactionDate)}</td>
                           <td className="px-3 py-1.5 text-xs truncate max-w-xs">
                             {row.description}
                             {isDup && (
@@ -875,7 +1068,14 @@ function ImportModal({ onClose, onImport, isImporting, existingTransactions }: I
 
 interface AddTransactionModalProps {
   onClose: () => void;
-  onAdd: (data: { transactionDate: string; description: string; type: string; amount: number; memo?: string }) => Promise<void>;
+  onAdd: (data: {
+    transactionDate: string;
+    description: string;
+    type: string;
+    amount: number;
+    memo?: string;
+    accountType?: "credit_card" | "checking" | "savings";
+  }) => Promise<void>;
   isAdding: boolean;
 }
 
@@ -884,6 +1084,8 @@ function AddTransactionModal({ onClose, onAdd, isAdding }: AddTransactionModalPr
   const [date, setDate] = useState(today);
   const [description, setDescription] = useState("");
   const [type, setType] = useState("Sale");
+  // "" = not set, same as the "—" a transaction shows in the Account column.
+  const [accountType, setAccountType] = useState<"" | "credit_card" | "checking" | "savings">("");
   const [amount, setAmount] = useState("");
   const [memo, setMemo] = useState("");
   const [error, setError] = useState("");
@@ -894,7 +1096,14 @@ function AddTransactionModal({ onClose, onAdd, isAdding }: AddTransactionModalPr
     const amt = parseFloat(amount);
     if (!description.trim()) return setError("Description is required.");
     if (isNaN(amt) || amt === 0) return setError("Enter a valid amount.");
-    await onAdd({ transactionDate: date, description: description.trim(), type, amount: amt, memo: memo.trim() || undefined });
+    await onAdd({
+      transactionDate: date,
+      description: description.trim(),
+      type,
+      amount: amt,
+      memo: memo.trim() || undefined,
+      accountType: accountType || undefined,
+    });
     onClose();
   }
 
@@ -927,6 +1136,20 @@ function AddTransactionModal({ onClose, onAdd, isAdding }: AddTransactionModalPr
                 <option value="Debit">Debit</option>
               </select>
             </div>
+          </div>
+
+          <div>
+            <label className={labelCls}>Account</label>
+            <select
+              value={accountType}
+              onChange={(e) => setAccountType(e.target.value as typeof accountType)}
+              className={inputCls}
+            >
+              <option value="">— Not set —</option>
+              {ACCOUNT_TYPES.map((a) => (
+                <option key={a.value} value={a.value}>{a.label}</option>
+              ))}
+            </select>
           </div>
 
           <div>
@@ -1271,6 +1494,8 @@ function TransactionsPageContent({ planId }: { planId: string }) {
   const renameCategory = useRenameCategory(planId);
   const deleteAllTransactions = useDeleteAllTransactions(planId);
   const bulkDeleteTransactions = useBulkDeleteTransactions(planId);
+  const bulkRestoreTransactions = useBulkRestoreTransactions(planId);
+  const updateDescription = useUpdateTransactionDescription(planId);
   const manageType = useManageTransactionType(planId);
   const [showImport, setShowImport] = useState(false);
   const [showAddTransaction, setShowAddTransaction] = useState(false);
@@ -1278,7 +1503,14 @@ function TransactionsPageContent({ planId }: { planId: string }) {
   const [showFilters, setShowFilters] = useState(!!categoryFromUrl);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
+  const [showAutoCategorizeConfirm, setShowAutoCategorizeConfirm] = useState(false);
+  const [autoCategorizeSummary, setAutoCategorizeSummary] = useState<
+    { categorized: number; total: number; transfers: number; error?: string } | null
+  >(null);
+  // When on, the filter bar shows the live net total of whatever is currently filtered.
+  const [showSum, setShowSum] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [deletedSelectedIds, setDeletedSelectedIds] = useState<Set<string>>(new Set());
   const [lastImportSummary, setLastImportSummary] = useState<
     | { imported: number; categorized: number; skippedDuplicates: number; error?: string }
     | null
@@ -1301,6 +1533,19 @@ function TransactionsPageContent({ planId }: { planId: string }) {
     const t = setTimeout(() => setLastImportSummary(null), 6000);
     return () => clearTimeout(t);
   }, [lastImportSummary]);
+
+  useEffect(() => {
+    if (!autoCategorizeSummary || autoCategorizeSummary.error) return;
+    const t = setTimeout(() => setAutoCategorizeSummary(null), 8000);
+    return () => clearTimeout(t);
+  }, [autoCategorizeSummary]);
+
+  // The deleted list's selection, minus anything already restored/removed —
+  // derived rather than synced in an effect, so it can never be stale.
+  const liveDeletedSelected = useMemo(() => {
+    const live = new Set((deletedTransactions ?? []).map((t) => t.id));
+    return new Set([...deletedSelectedIds].filter((id) => live.has(id)));
+  }, [deletedSelectedIds, deletedTransactions]);
 
   const usedSubcategories = useMemo(() => {
     if (!transactions) return [];
@@ -1457,27 +1702,60 @@ function TransactionsPageContent({ planId }: { planId: string }) {
     }
   }
 
+  // Runs server-side and only ever touches transactions with no category —
+  // anything already categorized keeps the category it was given.
   async function handleAutoCategorize() {
-    if (!transactions) return;
-    const uncategorized = transactions.filter((t) => !t.spendingCategory);
-    if (uncategorized.length === 0) return;
-    const descriptions = uncategorized.map((t) => t.description);
-    const suggestions = await autoCategorize.mutateAsync(descriptions) as Record<string, { spendingCategory: string; spendingSubcategory: string }>;
-    for (const t of uncategorized) {
-      const s = suggestions[t.description];
-      if (s) {
-        assignCategory.mutate({ transactionId: t.id, spendingCategory: s.spendingCategory, spendingSubcategory: s.spendingSubcategory });
-      }
+    setShowAutoCategorizeConfirm(false);
+    try {
+      const result = await autoCategorize.mutateAsync();
+      setAutoCategorizeSummary(result);
+    } catch (err) {
+      setAutoCategorizeSummary({
+        categorized: 0,
+        total: 0,
+        transfers: 0,
+        error: err instanceof Error ? err.message : "Auto-categorize failed.",
+      });
     }
+  }
+
+  async function handleSaveDescription(transactionId: string, description: string) {
+    await updateDescription.mutateAsync({ transactionId, description });
+  }
+
+  // Deleted-list selection + bulk restore
+  const allDeletedSelected =
+    !!deletedTransactions && deletedTransactions.length > 0 && liveDeletedSelected.size === deletedTransactions.length;
+  const someDeletedSelected = liveDeletedSelected.size > 0 && !allDeletedSelected;
+
+  function toggleDeletedOne(id: string) {
+    setDeletedSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleDeletedAll() {
+    setDeletedSelectedIds(
+      allDeletedSelected ? new Set() : new Set((deletedTransactions ?? []).map((t) => t.id))
+    );
+  }
+
+  async function handleBulkRestore() {
+    await bulkRestoreTransactions.mutateAsync(Array.from(liveDeletedSelected));
+    setDeletedSelectedIds(new Set());
   }
 
   const uncategorizedCount = transactions?.filter((t) => !t.spendingCategory).length ?? 0;
   const duplicateCount = transactions?.filter((t) => t.isDuplicate).length ?? 0;
+  const filteredTotal = sumTransactionAmounts(filteredTransactions);
 
   return (
     <div className="space-y-6">
-      {/* v2: added the income category group step */}
-      <GuidedTour tourId="transactions" steps={TRANSACTIONS_TOUR} version={3} />
+      {/* v4: description edit, Auto-Categorize confirmation + Transfer, sum total */}
+      <GuidedTour tourId="transactions" steps={TRANSACTIONS_TOUR} version={4} />
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -1530,7 +1808,7 @@ function TransactionsPageContent({ planId }: { planId: string }) {
             <Button
               variant="secondary"
               size="sm"
-              onClick={handleAutoCategorize}
+              onClick={() => setShowAutoCategorizeConfirm(true)}
               disabled={autoCategorize.isPending}
             >
               {autoCategorize.isPending ? "Auto-categorizing…" : "Auto-Categorize"}
@@ -1581,11 +1859,50 @@ function TransactionsPageContent({ planId }: { planId: string }) {
         </div>
       )}
 
-      {/* Background auto-categorization indicator */}
-      {(autoCategorize.isPending || assignCategory.isPending) && (
+      {/* Auto-categorize progress + result */}
+      {autoCategorize.isPending && (
         <div className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-sans bg-blue-50 border border-blue-200 text-blue-700" role="status">
           <span className="inline-block w-3.5 h-3.5 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
-          Auto-categorizing imported transactions…
+          Auto-categorizing uncategorized transactions…
+        </div>
+      )}
+      {autoCategorizeSummary && !autoCategorize.isPending && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm font-sans border ${
+            autoCategorizeSummary.error
+              ? "bg-red-50 border-red-200 text-red-700"
+              : "bg-emerald-50 border-emerald-200 text-emerald-800"
+          }`}
+          role="status"
+        >
+          <div>
+            {autoCategorizeSummary.error ? (
+              <>
+                <span className="font-semibold">Auto-categorize failed.</span>{" "}
+                <span className="opacity-80">{autoCategorizeSummary.error}</span>
+              </>
+            ) : autoCategorizeSummary.total === 0 ? (
+              <span className="font-semibold">Nothing to categorize — every transaction already has a category.</span>
+            ) : (
+              <>
+                <span className="font-semibold">
+                  Categorized {autoCategorizeSummary.categorized} of {autoCategorizeSummary.total} uncategorized transaction
+                  {autoCategorizeSummary.total === 1 ? "" : "s"}.
+                </span>{" "}
+                <span className="opacity-80">
+                  {autoCategorizeSummary.transfers > 0 && <>{autoCategorizeSummary.transfers} marked as transfers · </>}
+                  Already-categorized transactions were left as they were.
+                </span>
+              </>
+            )}
+          </div>
+          <button
+            onClick={() => setAutoCategorizeSummary(null)}
+            className="text-xs opacity-60 hover:opacity-100 shrink-0"
+            aria-label="Dismiss"
+          >
+            ✕
+          </button>
         </div>
       )}
 
@@ -1673,6 +1990,33 @@ function TransactionsPageContent({ planId }: { planId: string }) {
               {filteredTransactions.length} of {transactions.length}
             </span>
           )}
+          {/* Lives in the filter bar on purpose — it only appears while filters do. */}
+          <div className="ml-auto flex items-center gap-2 py-0.5">
+            {showSum && (
+              <span
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-warm-beige)] px-3 py-1.5 text-xs font-sans text-[#15302F]"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="font-medium">
+                  Total of {filteredTransactions.length} transaction{filteredTransactions.length === 1 ? "" : "s"}:
+                </span>
+                <span
+                  className={`font-bold tabular-nums ${filteredTotal < 0 ? "text-[#15302F]" : "text-green-700"}`}
+                >
+                  {formatSignedCurrency(filteredTotal)}
+                </span>
+              </span>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowSum((v) => !v)}
+              aria-pressed={showSum}
+            >
+              {showSum ? "Hide total" : "Sum transaction total"}
+            </Button>
+          </div>
         </div>
       )}
 
@@ -1757,20 +2101,9 @@ function TransactionsPageContent({ planId }: { planId: string }) {
                         className="cursor-pointer"
                       />
                     </td>
-                    <td className="px-2 py-2 text-xs text-gray-500 whitespace-nowrap w-24">{t.transactionDate}</td>
-                    <td className="px-2 py-2 max-w-[200px]">
-                      <div className="flex items-center gap-1 truncate">
-                        <span className="truncate text-gray-800 text-xs">{t.description}</span>
-                        {!t.isManual && (
-                          <span className="shrink-0 text-[9px] px-1 py-0.5 rounded bg-purple-100 text-purple-700 font-medium">imp</span>
-                        )}
-                        {t.isDuplicate && (
-                          <span className="shrink-0 text-[9px] px-1 py-0.5 rounded bg-amber-100 text-amber-700 font-medium">dup</span>
-                        )}
-                        {t.isManual && (
-                          <span className="shrink-0 text-[9px] px-1 py-0.5 rounded bg-blue-100 text-blue-700 font-medium">man</span>
-                        )}
-                      </div>
+                    <td className="px-2 py-2 text-xs text-gray-500 whitespace-nowrap w-24 align-top">{formatDateMDY(t.transactionDate)}</td>
+                    <td className="px-2 py-2 max-w-[240px] align-top">
+                      <DescriptionCell transaction={t} onSave={handleSaveDescription} />
                     </td>
                     <td className="px-2 py-2 w-28">
                       <TypeSelect
@@ -1823,9 +2156,9 @@ function TransactionsPageContent({ planId }: { planId: string }) {
         </div>
       )}
 
-      {/* Deleted Transactions */}
+      {/* Deleted Transactions \u2014 same max width as the transactions table above */}
       {deletedTransactions && deletedTransactions.length > 0 && (
-        <div className="bg-white rounded-2xl shadow-sm overflow-hidden border border-gray-100">
+        <div className="bg-white rounded-2xl shadow-sm overflow-hidden border border-gray-100 max-w-5xl mx-auto w-full">
           <button
             onClick={() => setShowDeleted((v) => !v)}
             className="w-full flex items-center justify-between px-4 py-3 text-sm font-sans font-medium text-gray-500 hover:bg-gray-50 transition-colors"
@@ -1835,36 +2168,85 @@ function TransactionsPageContent({ planId }: { planId: string }) {
           </button>
           {showDeleted && (
             <div className="border-t border-gray-100">
-              <table className="w-full text-sm font-sans">
-                <thead>
-                  <tr className="bg-gray-100">
-                    <th className="text-left px-4 py-2 text-gray-500 text-xs font-semibold">Date</th>
-                    <th className="text-left px-4 py-2 text-gray-500 text-xs font-semibold">Description</th>
-                    <th className="text-right px-4 py-2 text-gray-500 text-xs font-semibold">Amount</th>
-                    <th className="w-20"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {deletedTransactions.map((t, i) => (
-                    <tr key={t.id} className={`border-t border-gray-50 ${i % 2 === 0 ? "bg-white" : "bg-gray-50/50"}`}>
-                      <td className="px-4 py-2 text-xs text-gray-400 whitespace-nowrap">{t.transactionDate}</td>
-                      <td className="px-4 py-2 text-xs text-gray-400 truncate max-w-xs">{t.description}</td>
-                      <td className="px-4 py-2 text-xs text-right tabular-nums text-gray-400">
-                        ${Math.abs(Number(t.amount)).toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                      </td>
-                      <td className="px-4 py-2 text-right">
-                        <button
-                          onClick={() => restoreTransaction.mutate(t.id)}
-                          disabled={restoreTransaction.isPending}
-                          className="text-xs text-[var(--color-orange)] hover:underline font-medium disabled:opacity-40"
-                        >
-                          Restore
-                        </button>
-                      </td>
+              {/* Bulk restore bar \u2014 only shown once something is selected */}
+              {liveDeletedSelected.size > 0 && (
+                <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-[var(--color-orange)]/10 border-b border-[var(--color-orange)]/20">
+                  <span className="text-xs font-sans font-medium text-[#15302F]">
+                    {liveDeletedSelected.size} selected
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => setDeletedSelectedIds(new Set())}
+                      className="text-xs text-gray-500 hover:text-gray-700 font-sans"
+                    >
+                      Clear
+                    </button>
+                    <Button
+                      size="sm"
+                      onClick={handleBulkRestore}
+                      disabled={bulkRestoreTransactions.isPending}
+                    >
+                      {bulkRestoreTransactions.isPending ? "Restoring\u2026" : "Restore Selected"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm font-sans">
+                  <thead>
+                    <tr className="bg-gray-100">
+                      <th className="px-2 py-2 w-8">
+                        <SelectAllCheckbox
+                          checked={allDeletedSelected}
+                          indeterminate={someDeletedSelected}
+                          onChange={toggleDeletedAll}
+                          title={allDeletedSelected ? "Deselect all" : "Select all"}
+                        />
+                      </th>
+                      <th className="text-left px-2 py-2 text-gray-500 text-xs font-semibold w-24">Date</th>
+                      <th className="text-left px-2 py-2 text-gray-500 text-xs font-semibold">Description</th>
+                      <th className="text-right px-2 py-2 text-gray-500 text-xs font-semibold w-24">Amount</th>
+                      <th className="w-20"></th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {deletedTransactions.map((t, i) => (
+                      <tr
+                        key={t.id}
+                        className={`border-t border-gray-50 ${
+                          liveDeletedSelected.has(t.id)
+                            ? "bg-[var(--color-orange)]/5"
+                            : i % 2 === 0 ? "bg-white" : "bg-gray-50/50"
+                        }`}
+                      >
+                        <td className="px-2 py-2 w-8">
+                          <input
+                            type="checkbox"
+                            checked={liveDeletedSelected.has(t.id)}
+                            onChange={() => toggleDeletedOne(t.id)}
+                            className="cursor-pointer"
+                            aria-label={`Select ${t.description}`}
+                          />
+                        </td>
+                        <td className="px-2 py-2 text-xs text-gray-400 whitespace-nowrap w-24">{formatDateMDY(t.transactionDate)}</td>
+                        <td className="px-2 py-2 text-xs text-gray-400 truncate max-w-xs">{t.description}</td>
+                        <td className="px-2 py-2 text-xs text-right tabular-nums text-gray-400 w-24">
+                          ${Math.abs(Number(t.amount)).toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        </td>
+                        <td className="px-4 py-2 text-right">
+                          <button
+                            onClick={() => restoreTransaction.mutate(t.id)}
+                            disabled={restoreTransaction.isPending || bulkRestoreTransactions.isPending}
+                            className="text-xs text-[var(--color-orange)] hover:underline font-medium disabled:opacity-40"
+                          >
+                            Restore
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
@@ -1887,6 +2269,39 @@ function TransactionsPageContent({ planId }: { planId: string }) {
           onAdd={async (data) => { await addTransaction.mutateAsync({ ...data, type: data.type as "Sale" | "Return" | "Payment" | "Adjustment" | "Debit" | "Credit" }); }}
           isAdding={addTransaction.isPending}
         />
+      )}
+
+      {/* Auto-Categorize Confirmation Modal */}
+      {showAutoCategorizeConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setShowAutoCategorizeConfirm(false); }}
+        >
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="auto-cat-title">
+            <div className="bg-[#15302F] px-6 py-4">
+              <h2 id="auto-cat-title" className="font-display text-lg font-bold text-[var(--color-warm-beige)]">Auto-Categorize</h2>
+            </div>
+            <div className="p-6 space-y-3">
+              <p className="text-sm text-gray-700 font-sans">
+                This will assign a category to your{" "}
+                <span className="font-semibold text-[#15302F]">{uncategorizedCount} uncategorized transaction{uncategorizedCount === 1 ? "" : "s"}</span>{" "}
+                using what the app has learned from your past choices.
+              </p>
+              <ul className="text-xs text-gray-600 font-sans space-y-1.5 list-disc pl-4">
+                <li>Transactions that <strong>already have a category are not changed</strong>.</li>
+                <li>Transfers between your own accounts are marked <strong>Transfer</strong> and kept out of your plan.</li>
+                <li>Anything the app doesn&apos;t recognize stays uncategorized for you to set.</li>
+                <li>You can change any result afterward from the category dropdown.</li>
+              </ul>
+            </div>
+            <div className="px-6 pb-6 flex justify-end gap-3">
+              <Button variant="ghost" onClick={() => setShowAutoCategorizeConfirm(false)}>Cancel</Button>
+              <Button onClick={handleAutoCategorize} disabled={autoCategorize.isPending}>
+                Auto-Categorize
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Bulk Delete Confirmation Modal */}

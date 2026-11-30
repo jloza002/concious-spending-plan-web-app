@@ -1,6 +1,7 @@
 import { prisma } from "../db/client.js";
 import { MISCELLANEOUS_RATE } from "@csp/shared";
 import { ensureUserCategoryLibrary } from "./user-category.service.js";
+import { copyLatestBudgetForward } from "./budget-target.service.js";
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
@@ -54,6 +55,10 @@ export async function createPlan(
   let carriedGross = 0;
   let carriedNet = 0;
   let carriedNetManual = 0;
+  // Net worth is a running balance, so it always starts from the chronologically
+  // previous plan (or, for an explicit copy, from the plan being copied).
+  let netWorthSource: { assets: unknown; investmentsNw: unknown; savingsNw: unknown; debt: unknown } | null =
+    prevPlan;
   if (prevPlan) {
     carriedGross = Number(prevPlan.grossMonthlyIncome);
     carriedNet = Number(prevPlan.netMonthlyIncome);
@@ -72,6 +77,7 @@ export async function createPlan(
     if (!sourcePlan) {
       throw new AppError("Source plan not found", 404);
     }
+    netWorthSource = sourcePlan;
     lineItemsToCreate = sourcePlan.lineItems.map((item: (typeof sourcePlan.lineItems)[number]) => ({
       section: item.section,
       label: item.label,
@@ -125,11 +131,21 @@ export async function createPlan(
     lineItemsToCreate = [...fixedCostItems, ...incomeItems, ...goalItems];
   }
 
+  // Carry the previous month's budget into this one so it never has to be
+  // rebuilt by hand. Done before the plan is created so a failure here aborts
+  // cleanly (nothing half-created); budgets are keyed by user + month, so an
+  // orphaned copy from a later plan-create failure is harmless.
+  await copyLatestBudgetForward(userId, month, year);
+
   const plan = await prisma.spendingPlan.create({
     data: {
       userId,
       month,
       year,
+      assets: netWorthSource ? Number(netWorthSource.assets) : undefined,
+      investmentsNw: netWorthSource ? Number(netWorthSource.investmentsNw) : undefined,
+      savingsNw: netWorthSource ? Number(netWorthSource.savingsNw) : undefined,
+      debt: netWorthSource ? Number(netWorthSource.debt) : undefined,
       // Carry income forward (gross + net) unless this is an explicit copy,
       // which already implies the user wants the source plan's structure.
       grossMonthlyIncome: copyFromPlanId ? undefined : carriedGross,

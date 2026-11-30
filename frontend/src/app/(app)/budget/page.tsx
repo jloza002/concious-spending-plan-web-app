@@ -21,11 +21,10 @@ export default function BudgetPage() {
   const [month, setMonth] = useState(today.getMonth() + 1);
   const [year, setYear] = useState(today.getFullYear());
 
-  const previous = shiftMonth(month, year, -1);
-
+  // No "copy last month" step here: creating a plan carries the previous
+  // month's budget forward automatically (see createPlan on the backend).
   const { data: allCategories, isLoading: categoriesLoading } = useUserCategories();
   const { data: targets, isLoading: targetsLoading } = useBudgetTargets(month, year);
-  const { data: previousTargets } = useBudgetTargets(previous.month, previous.year);
   const { save, isPending, error } = useSetBudgetTargets(month, year);
 
   const fixedCostCategories = useMemo(
@@ -75,24 +74,6 @@ export default function BudgetPage() {
       current.filter((d) => d.userCategoryId !== userCategoryId)
     );
   }
-
-  function handleCopyPrevious() {
-    // Skip anything archived since last month — it can't be re-budgeted.
-    save(
-      (previousTargets ?? [])
-        .filter((t) => activeIds.has(t.userCategoryId))
-        .slice(0, MAX_BUDGET_CATEGORIES)
-        .map((t) => ({
-          userCategoryId: t.userCategoryId,
-          label: t.label,
-          amount: t.amount,
-        }))
-    );
-  }
-
-  const canCopyPrevious =
-    rows.length === 0 &&
-    (previousTargets ?? []).some((t) => activeIds.has(t.userCategoryId));
 
   function step(delta: number) {
     const next = shiftMonth(month, year, delta);
@@ -146,16 +127,6 @@ export default function BudgetPage() {
         </button>
 
         <div className="ml-auto flex items-center gap-3">
-          {canCopyPrevious && (
-            <button
-              type="button"
-              onClick={handleCopyPrevious}
-              className="text-xs font-sans font-semibold px-3 py-1.5 rounded-md border border-gray-300 bg-white
-                text-[var(--color-dark-teal)] hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-[var(--color-orange)]"
-            >
-              Copy {MONTH_NAMES[previous.month - 1]}&rsquo;s budget
-            </button>
-          )}
           <span
             className={`text-xs font-sans font-bold px-2.5 py-1 rounded-full ${
               atCap

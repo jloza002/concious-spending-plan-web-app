@@ -24,7 +24,7 @@ export const importTransactionsSchema = z.object({
 /** Schema for updating a transaction's category assignment */
 export const assignCategorySchema = z.object({
   spendingCategory: z
-    .enum(["fixed_costs", "investments", "savings", "guilt_free", "income"])
+    .enum(["fixed_costs", "investments", "savings", "guilt_free", "income", "transfer"])
     .nullable(),
   spendingSubcategory: z.string().nullable(),
 });
@@ -49,6 +49,12 @@ export const manualTransactionSchema = z.object({
   type: z.enum(["Sale", "Return", "Payment", "Adjustment", "Debit", "Credit"]).default("Sale"),
   amount: z.number(),
   memo: z.string().optional(),
+  accountType: accountTypeSchema.optional(),
+});
+
+/** Schema for editing a transaction's description (the displayed merchant/payee text) */
+export const updateTransactionDescriptionSchema = z.object({
+  description: z.string().trim().min(1).max(500),
 });
 
 /** Schema for updating a transaction's type */
@@ -65,7 +71,12 @@ export const bulkDeleteTransactionsSchema = z.object({
   transactionIds: z.array(z.string().uuid()).min(1).max(10_000),
 });
 
+/** Schema for restoring several soft-deleted transactions in one request (same cap as bulk delete). */
+export const bulkRestoreTransactionsSchema = bulkDeleteTransactionsSchema;
+
 export type ManualTransactionInput = z.infer<typeof manualTransactionSchema>;
+export type UpdateTransactionDescriptionInput = z.infer<typeof updateTransactionDescriptionSchema>;
+export type BulkRestoreTransactionsInput = z.infer<typeof bulkRestoreTransactionsSchema>;
 export type CsvTransaction = z.infer<typeof csvTransactionSchema>;
 export type ImportTransactionsInput = z.infer<typeof importTransactionsSchema>;
 export type AssignCategoryInput = z.infer<typeof assignCategorySchema>;

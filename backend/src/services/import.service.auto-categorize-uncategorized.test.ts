@@ -1,0 +1,135 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * The invariant under test: auto-categorize only ever acts on transactions
+ * that have NO category, and the write itself can't clobber one that gained a
+ * category between the read and the write.
+ */
+const mockPrisma = {
+  spendingPlan: { findFirst: vi.fn() },
+  transaction: { findMany: vi.fn(), updateMany: vi.fn() },
+  categoryMapping: { findMany: vi.fn() },
+  $transaction: vi.fn(),
+};
+vi.mock("../db/client.js", () => ({ prisma: mockPrisma }));
+
+const mockRecomputeNetIncome = vi.fn();
+vi.mock("./net-income.service.js", () => ({
+  recomputeNetIncome: mockRecomputeNetIncome,
+  recomputeNetIncomeForPlans: vi.fn(),
+}));
+
+const { autoCategorizeUncategorized } = await import("./import.service.js");
+
+const USER = "user-1";
+const PLAN = "plan-1";
+
+function mapping(descriptionNormalized: string, spendingCategory: string, spendingSubcategory: string) {
+  return { descriptionNormalized, spendingCategory, spendingSubcategory, timesUsed: 3 };
+}
+
+type Write = { __args: { where: { id: { in: string[] }; spendingCategory: null }; data: Record<string, string> } };
+const writes = () => mockPrisma.$transaction.mock.calls[0][0] as Write[];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockPrisma.spendingPlan.findFirst.mockResolvedValue({ id: PLAN });
+  mockPrisma.categoryMapping.findMany.mockResolvedValue([]);
+  mockPrisma.transaction.updateMany.mockImplementation((args) => ({ __args: args }));
+  mockPrisma.$transaction.mockResolvedValue([]);
+});
+
+describe("autoCategorizeUncategorized", () => {
+  it("rejects a plan the caller does not own", async () => {
+    mockPrisma.spendingPlan.findFirst.mockResolvedValue(null);
+    await expect(autoCategorizeUncategorized(PLAN, "someone-else")).rejects.toMatchObject({ statusCode: 404 });
+    expect(mockPrisma.transaction.findMany).not.toHaveBeenCalled();
+  });
+
+  it("only ever reads uncategorized, non-deleted rows of this plan", async () => {
+    mockPrisma.transaction.findMany.mockResolvedValue([]);
+    const result = await autoCategorizeUncategorized(PLAN, USER);
+
+    expect(mockPrisma.transaction.findMany.mock.calls[0][0].where).toEqual({
+      import: { spendingPlanId: PLAN },
+      spendingCategory: null,
+      deletedAt: null,
+    });
+    expect(result).toEqual({ total: 0, categorized: 0, transfers: 0 });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("guards every write with spendingCategory: null so a categorized row is never overwritten", async () => {
+    mockPrisma.transaction.findMany.mockResolvedValue([{ id: "t1", description: "KROGER", type: "Sale" }]);
+    mockPrisma.categoryMapping.findMany.mockResolvedValue([mapping("kroger", "fixed_costs", "Groceries")]);
+
+    await autoCategorizeUncategorized(PLAN, USER);
+
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0].__args).toEqual({
+      where: { id: { in: ["t1"] }, spendingCategory: null },
+      data: { spendingCategory: "fixed_costs", spendingSubcategory: "Groceries" },
+    });
+  });
+
+  it("groups rows by category into one update each and leaves unmatched rows alone", async () => {
+    mockPrisma.transaction.findMany.mockResolvedValue([
+      { id: "t1", description: "KROGER", type: "Sale" },
+      { id: "t2", description: "KROGER #12", type: "Sale" },
+      { id: "t3", description: "NETFLIX.COM", type: "Sale" },
+      { id: "t4", description: "SOME UNKNOWN MERCHANT", type: "Sale" },
+    ]);
+    mockPrisma.categoryMapping.findMany.mockResolvedValue([
+      mapping("kroger", "fixed_costs", "Groceries"),
+      mapping("netflix.com", "fixed_costs", "Subscriptions"),
+    ]);
+
+    const result = await autoCategorizeUncategorized(PLAN, USER);
+
+    expect(writes()).toHaveLength(2);
+    const grocery = writes().find((w) => w.__args.data.spendingSubcategory === "Groceries")!;
+    expect([...grocery.__args.where.id.in].sort()).toEqual(["t1", "t2"]);
+    expect(result).toEqual({ total: 4, categorized: 3, transfers: 0 });
+  });
+
+  it("assigns the Transfer category to transfer-looking rows when nothing was learned", async () => {
+    mockPrisma.transaction.findMany.mockResolvedValue([
+      { id: "t1", description: "ONLINE TRANSFER TO SAVINGS", type: "Debit" },
+      { id: "t2", description: "TRANSFER FROM CHECKING", type: "Credit" },
+    ]);
+
+    const result = await autoCategorizeUncategorized(PLAN, USER);
+
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0].__args.data).toEqual({ spendingCategory: "transfer", spendingSubcategory: "Transfer" });
+    expect([...writes()[0].__args.where.id.in].sort()).toEqual(["t1", "t2"]);
+    expect(result).toEqual({ total: 2, categorized: 2, transfers: 2 });
+  });
+
+  it("lets a learned mapping win over the Transfer rule", async () => {
+    mockPrisma.transaction.findMany.mockResolvedValue([
+      { id: "t1", description: "TRANSFER TO LANDLORD", type: "Debit" },
+    ]);
+    mockPrisma.categoryMapping.findMany.mockResolvedValue([
+      mapping("transfer to landlord", "fixed_costs", "Rent / Mortgage"),
+    ]);
+
+    const result = await autoCategorizeUncategorized(PLAN, USER);
+
+    expect(writes()[0].__args.data.spendingSubcategory).toBe("Rent / Mortgage");
+    expect(result.transfers).toBe(0);
+  });
+
+  it("recomputes net income only when income rows were tagged", async () => {
+    mockPrisma.transaction.findMany.mockResolvedValue([{ id: "t1", description: "ACME PAYROLL", type: "Credit" }]);
+    mockPrisma.categoryMapping.findMany.mockResolvedValue([mapping("acme payroll", "income", "Paycheck / Salary")]);
+    await autoCategorizeUncategorized(PLAN, USER);
+    expect(mockRecomputeNetIncome).toHaveBeenCalledWith(PLAN);
+
+    mockRecomputeNetIncome.mockClear();
+    mockPrisma.transaction.findMany.mockResolvedValue([{ id: "t2", description: "TRANSFER OUT", type: "Debit" }]);
+    mockPrisma.categoryMapping.findMany.mockResolvedValue([]);
+    await autoCategorizeUncategorized(PLAN, USER);
+    expect(mockRecomputeNetIncome).not.toHaveBeenCalled();
+  });
+});

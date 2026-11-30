@@ -242,10 +242,59 @@ function DashboardPieGraphic() {
 }
 
 /**
+ * A miniature of the Transactions table: a renamed description, a Transfer
+ * chip, and the "Sum transaction total" result — the three things you can
+ * now see at a glance.
+ */
+function TransactionsUpgradeGraphic() {
+  const rows: { date: string; text: string; amount: string; chip: string; chipStyle: string }[] = [
+    { date: "08/07/2026", text: "ONLINE TRANSFER TO SAV …1234", amount: "$500.00", chip: "Transfer", chipStyle: "bg-indigo-50 text-indigo-700 border-indigo-200" },
+    { date: "08/06/2026", text: "Amazon  ✎", amount: "$20.00", chip: "Subscriptions", chipStyle: "bg-[#15302F]/10 text-[#15302F] border-[#15302F]/20" },
+  ];
+
+  return (
+    <div className="rounded-lg overflow-hidden border border-gray-200 bg-white" aria-hidden>
+      <div
+        className="flex items-center gap-2 px-3 py-1.5 text-[9px] font-sans font-bold uppercase tracking-wider text-white"
+        style={{ background: TEAL }}
+      >
+        <span className="w-16">Date</span>
+        <span className="flex-1">Description</span>
+        <span className="w-14 text-right">Amount</span>
+        <span className="w-20">Category</span>
+      </div>
+      {rows.map((row) => (
+        <div key={row.date} className="flex items-center gap-2 px-3 py-1.5 border-b border-gray-50">
+          <span className="w-16 text-[10px] font-sans tabular-nums text-gray-500">{row.date}</span>
+          <span className="flex-1 text-[10px] font-sans text-gray-800 truncate">{row.text}</span>
+          <span className="w-14 text-right text-[10px] font-sans tabular-nums text-gray-800">{row.amount}</span>
+          <span className="w-20">
+            <span className={`inline-block max-w-full truncate rounded-md border px-1.5 py-0.5 text-[9px] font-sans font-medium ${row.chipStyle}`}>
+              {row.chip}
+            </span>
+          </span>
+        </div>
+      ))}
+      <div className="flex items-center justify-between px-3 py-1.5" style={{ background: BEIGE }}>
+        <span className="text-[10px] font-sans font-semibold" style={{ color: TEAL }}>Sum transaction total</span>
+        <span className="text-[11px] font-sans font-bold tabular-nums" style={{ color: ORANGE }}>-$520.00</span>
+      </div>
+    </div>
+  );
+}
+
+/**
  * Announcements shown once per account, newest first. Add an entry here when a
  * change gives users something new they can see and use.
  */
 export const ANNOUNCEMENTS: Announcement[] = [
+  {
+    id: "whats-new:transactions-upgrades:v1",
+    title: "More control over your transactions",
+    body:
+      "Click a description to read all of it, or the ✎ to rename it — the app learns your wording for next time. Auto-Categorize now asks first and only fills in uncategorized rows. Transfers between your own accounts get a Transfer category that stays out of your plan, you can sum up whatever you've filtered, and restore deleted transactions in bulk. New plans also start with last month's net worth and budget.",
+    graphic: <TransactionsUpgradeGraphic />,
+  },
   {
     id: "whats-new:dashboard-pie-and-account-type:v1",
     title: "A pie chart, and every dashboard card follows your date range",

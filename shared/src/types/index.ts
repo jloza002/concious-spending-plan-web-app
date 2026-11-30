@@ -75,6 +75,8 @@ export interface Transaction {
   transactionDate: string;
   postDate: string;
   description: string;
+  /** The bank's text, kept once the user edits `description`; null if never edited. */
+  originalDescription: string | null;
   originalCategory: string | null;
   type: string;
   amount: number;

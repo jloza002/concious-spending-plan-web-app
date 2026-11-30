@@ -31,6 +31,7 @@ const SECTIONS = [
   { id: "transactions", title: "Transactions & importing" },
   { id: "csv-template", title: "The CSV template" },
   { id: "duplicates", title: "Duplicates & account types" },
+  { id: "transfers", title: "Transfers between accounts" },
   { id: "locking", title: "Locking a plan" },
   { id: "dashboard", title: "The dashboard" },
   { id: "notes", title: "Notes" },
@@ -123,8 +124,9 @@ export default function HelpPage() {
             <Section id="creating-a-plan" title="Creating a plan" figure={<CreatePlanFigure />}>
               <p>
                 On the Plans page, choose a month and year and create the plan. When a previous month exists,
-                the new plan automatically <strong>carries over your gross / net income and your investment and
-                savings goals</strong> from the most recent prior month, so you only adjust what changed.
+                the new plan automatically <strong>carries over your net worth, your gross / net income, your
+                investment and savings goals, and your budget</strong>{" "}
+                from the most recent prior month, so you only adjust what changed.
               </p>
               <p>
                 Fixed-cost categories are not carried as amounts — they are filled in from your real
@@ -207,9 +209,9 @@ export default function HelpPage() {
               </p>
               <p>
                 Each month&apos;s budget is independent, so the categories and amounts you track in August
-                don&apos;t have to match September. If a month is empty and the previous one has a budget, a{" "}
-                <strong>Copy last month&apos;s budget</strong> button appears to carry it forward as a
-                starting point.
+                don&apos;t have to match September. When you create a new plan, the most recent earlier budget is{" "}
+                <strong>copied into it automatically</strong>{" "}
+                as a starting point — change anything you like, and the earlier month stays exactly as it was.
               </p>
               <p>
                 Deleting a category from your library removes it from future budgeting, but any month you
@@ -236,21 +238,44 @@ export default function HelpPage() {
                 so you can confirm before importing. Your choice is remembered per account type.
               </p>
               <p>
-                The app <strong>auto-categorizes</strong> imported transactions using what it has learned from
-                your past choices — this happens server-side during import, so rows come back already categorized.
+                The app <strong>auto-categorizes</strong>{" "}
+                imported transactions using what it has learned from your past choices — this happens
+                server-side during import, so rows come back already categorized. The{" "}
+                <strong>Auto-Categorize</strong>{" "}
+                button does the same for transactions that are still uncategorized: it asks you to confirm
+                first, and it <strong>only fills in transactions with no category</strong>{" "}
+                — anything you&apos;ve already categorized keeps the category you gave it.
               </p>
               <p>
-                Use the <strong>Filters</strong> button to search by description, date range, category, account
-                type, or status (all / categorized / uncategorized / duplicates). <strong>Reset Plan</strong>{" "}
+                Dates are shown as <strong>MM/dd/yyyy</strong>.{" "}
+                Click a transaction&apos;s <strong>description</strong>{" "}
+                to expand it and read the whole text. To rename it, click the ✎ pencil that appears when you
+                hover the row — handy for turning &quot;AMZN Mktp US*2K4TT1&quot; into &quot;Amazon&quot;. Once a
+                transaction has a category, the app learns your new wording as well as the bank&apos;s original, so
+                either one auto-categorizes next time.
+              </p>
+              <p>
+                Use the <strong>Filters</strong>{" "}
+                button to search by description, date range, category, account type, or status (all /
+                categorized / uncategorized / duplicates). While filters are open, <strong>Sum transaction total</strong>{" "}
+                adds up exactly the transactions you&apos;ve filtered (spending counts as negative, deposits as
+                positive) and keeps itself current as you change the filters. <strong>Reset Plan</strong>{" "}
                 permanently deletes all transactions in the plan.
+              </p>
+              <p>
+                <strong>+ Add Transaction</strong>{" "}
+                lets you enter one by hand. Pick its <strong>Account</strong>{" "}
+                (Credit Card / Checking / Savings — the same choices as the Account column) or leave it not set
+                and choose later.
               </p>
               <p>
                 To clean up several rows at once — duplicates, a bad import, anything — tick the checkbox
                 on each one, or use the checkbox in the table header to select everything currently shown
                 (if you&apos;re filtered to a search or date range, that selects only the filtered rows).
-                A bar appears with a count and a <strong>Delete Selected</strong> button. Like deleting one
-                row at a time, this is not permanent — the rows move to Deleted Transactions below, where
-                you can restore any of them individually.
+                A bar appears with a count and a <strong>Delete Selected</strong>{" "}
+                button. Like deleting one row at a time, this is not permanent — the rows move to Deleted
+                Transactions below. There you can restore them one at a time, or tick several (or use the
+                checkbox in the header to select them all) and click <strong>Restore Selected</strong>.
               </p>
             </Section>
 
@@ -295,6 +320,28 @@ export default function HelpPage() {
                 heads-up if some rows don&apos;t specify one — it won&apos;t block the import, just flag them so
                 you can set them individually afterward. The account can always be edited inline per
                 transaction later, and you can filter by it.
+              </p>
+            </Section>
+
+            <Section id="transfers" title="Transfers between accounts">
+              <p>
+                Moving money between your own accounts — say, checking to savings — shows up twice: an
+                outgoing transfer on one account and an incoming one on the other. Neither is really spending
+                or income, so they get their own <strong>Transfer</strong>{" "}
+                category, and <strong>Transfer is never counted in your plan</strong>{" "}
+                — not in fixed costs, income, savings, or guilt-free spending.
+              </p>
+              <p>
+                The app marks transactions as Transfer for you, both on import and when you click{" "}
+                <strong>Auto-Categorize</strong>, whenever the description says transfer (or &quot;xfer&quot;) or
+                your bank typed the row as a transfer. Zelle, Venmo, Cash App, and PayPal rows are left alone —
+                money you received that way is still a deposit you can tag as Income.
+              </p>
+              <p>
+                To mark one yourself, open its category dropdown and choose <strong>Transfer</strong>{" "}
+                — it&apos;s available for both the outgoing and incoming side. Transfers show in a distinct
+                color so they&apos;re easy to spot, and you can filter the list by <em>Transfer</em>{" "}
+                like any other category.
               </p>
             </Section>
 
@@ -363,6 +410,13 @@ export default function HelpPage() {
                 moment to refresh, or check that you tagged a <em>positive</em>-amount row — negative amounts (money
                 going out) can&apos;t be tagged Income. Untagging the last income transaction reverts to the
                 manual field.</p>
+              <p><strong>A transfer wasn&apos;t marked Transfer.</strong>{" "}
+                Detection looks for &quot;transfer&quot; or &quot;xfer&quot; in the description (or a transfer type from your
+                bank). If yours is worded differently, pick <em>Transfer</em>{" "}
+                from the category dropdown once — the app remembers it for next time.</p>
+              <p><strong>Auto-Categorize didn&apos;t change a transaction.</strong>{" "}
+                It only touches transactions that have no category yet. To redo one, set it back to{" "}
+                <em>Uncategorized</em> first, or just choose the category you want.</p>
               <p><strong>Why can&apos;t I click Import anymore?</strong>{" "}An account type is now required before
                 every import. Pick a specific one, or &quot;Use each row&apos;s value from the file&quot; if your
                 CSV already specifies it per row.</p>

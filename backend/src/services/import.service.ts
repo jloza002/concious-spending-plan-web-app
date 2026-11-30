@@ -1,8 +1,11 @@
 import { prisma } from "../db/client.js";
+import { TRANSFER_CATEGORY, TRANSFER_LABEL } from "@csp/shared";
 import type { CsvTransaction } from "@csp/shared";
 import { AppError } from "../middleware/error-handler.js";
 import { normalizeDescription } from "../utils/normalize.js";
+import { isTransferTransaction } from "../utils/transfer.js";
 import { recomputeNetIncome, recomputeNetIncomeForPlans } from "./net-income.service.js";
+import { saveMappingsForTransaction } from "./category-mapping.service.js";
 
 interface RawTransactionRow {
   id: string;
@@ -10,6 +13,7 @@ interface RawTransactionRow {
   transactionDate: Date;
   postDate: Date;
   description: string;
+  originalDescription: string | null;
   originalCategory: string | null;
   type: string;
   amount: unknown;
@@ -35,6 +39,7 @@ function formatTransaction(t: RawTransactionRow) {
     transactionDate: t.transactionDate.toISOString().split("T")[0],
     postDate: t.postDate.toISOString().split("T")[0],
     description: t.description,
+    originalDescription: t.originalDescription,
     originalCategory: t.originalCategory,
     type: t.type,
     amount: Number(t.amount),
@@ -45,6 +50,22 @@ function formatTransaction(t: RawTransactionRow) {
     isDuplicate: t.isDuplicate,
     isManual: t.isManual,
   };
+}
+
+type CategorySuggestion = { spendingCategory: string; spendingSubcategory: string };
+
+/**
+ * Decide a category for a not-yet-categorized transaction: the user's own
+ * learned mapping always wins; otherwise a bank transfer falls back to the
+ * system Transfer category; otherwise there's no suggestion.
+ */
+function suggestCategory(
+  t: { description: string; type: string },
+  learned: CategorySuggestion | undefined
+): CategorySuggestion | null {
+  if (learned) return { spendingCategory: learned.spendingCategory, spendingSubcategory: learned.spendingSubcategory };
+  if (isTransferTransaction(t)) return { spendingCategory: TRANSFER_CATEGORY, spendingSubcategory: TRANSFER_LABEL };
+  return null;
 }
 
 /**
@@ -69,12 +90,19 @@ export async function importTransactions(
   // re-imported transaction isn't permanently flagged as a duplicate.
   const existing = await prisma.transaction.findMany({
     where: { import: { spendingPlanId: planId }, deletedAt: null },
-    select: { transactionDate: true, description: true, amount: true },
+    select: { transactionDate: true, description: true, originalDescription: true, amount: true },
   });
+  // A row whose description the user edited must still be recognized as a
+  // duplicate when the same bank text is imported again, so both the edited
+  // and the original description count.
   const existingKeys = new Set(
-    existing.map(
-      (t) => `${t.transactionDate.toISOString().split("T")[0]}|${t.description}|${Number(t.amount)}`
-    )
+    existing.flatMap((t) => {
+      const base = `${t.transactionDate.toISOString().split("T")[0]}`;
+      const amount = Number(t.amount);
+      const keys = [`${base}|${t.description}|${amount}`];
+      if (t.originalDescription) keys.push(`${base}|${t.originalDescription}|${amount}`);
+      return keys;
+    })
   );
 
   // Filter out any rows with unparseable dates before inserting
@@ -101,7 +129,7 @@ export async function importTransactions(
         create: validTransactions.map((t) => {
           const key = `${new Date(t.transactionDate).toISOString().split("T")[0]}|${t.description}|${t.amount}`;
           const postDate = new Date(t.postDate);
-          const match = suggestions.get(t.description);
+          const match = suggestCategory(t, suggestions.get(t.description));
           return {
             transactionDate: new Date(t.transactionDate),
             postDate: isNaN(postDate.getTime()) ? new Date(t.transactionDate) : postDate,
@@ -195,6 +223,34 @@ export async function restoreTransaction(transactionId: string, userId: string) 
   }
 }
 
+/**
+ * Restore several soft-deleted transactions in one request. Same all-or-nothing
+ * ownership rule as bulkDeleteTransactions: if any id isn't the caller's, the
+ * whole request is rejected instead of silently restoring the subset that matched.
+ */
+export async function bulkRestoreTransactions(transactionIds: string[], userId: string) {
+  const owned = await prisma.transaction.findMany({
+    where: { id: { in: transactionIds }, import: { spendingPlan: { userId } } },
+    select: { id: true, spendingCategory: true, import: { select: { spendingPlanId: true } } },
+  });
+
+  if (owned.length !== new Set(transactionIds).size) {
+    throw new AppError("One or more transactions were not found", 404);
+  }
+
+  await prisma.transaction.updateMany({
+    where: { id: { in: transactionIds } },
+    data: { deletedAt: null },
+  });
+
+  const affectedIncomePlans = owned
+    .filter((t) => t.spendingCategory === "income")
+    .map((t) => t.import.spendingPlanId);
+  if (affectedIncomePlans.length > 0) {
+    await recomputeNetIncomeForPlans(affectedIncomePlans);
+  }
+}
+
 /** Add a single manual transaction to a plan */
 export async function addManualTransaction(
   planId: string,
@@ -205,6 +261,7 @@ export async function addManualTransaction(
     type: string;
     amount: number;
     memo?: string;
+    accountType?: "credit_card" | "checking" | "savings";
   }
 ) {
   const plan = await prisma.spendingPlan.findFirst({
@@ -224,6 +281,7 @@ export async function addManualTransaction(
           type: data.type,
           amount: data.amount,
           memo: data.memo || null,
+          accountType: data.accountType ?? null,
           isManual: true,
         }],
       },
@@ -328,6 +386,117 @@ export async function assignCategory(
   }
 
   return updated;
+}
+
+/**
+ * Edit a transaction's description. The first edit stashes the bank's original
+ * text in `originalDescription` so nothing is lost; editing it back to the
+ * original clears the stash.
+ *
+ * If the row is already categorized, the new wording is fed into the category
+ * memory (alongside the original) so future imports and manual entries that
+ * use either text auto-categorize the same way.
+ */
+export async function updateTransactionDescription(
+  transactionId: string,
+  userId: string,
+  description: string
+) {
+  const transaction = await prisma.transaction.findUnique({
+    where: { id: transactionId },
+    include: { import: { include: { spendingPlan: true } } },
+  });
+  if (!transaction || transaction.import.spendingPlan.userId !== userId) {
+    throw new AppError("Transaction not found", 404);
+  }
+
+  const next = description.trim();
+  if (!next) throw new AppError("Description is required", 400);
+
+  const bankText = transaction.originalDescription ?? transaction.description;
+  const updated =
+    next === transaction.description
+      ? transaction
+      : await prisma.transaction.update({
+          where: { id: transactionId },
+          data: {
+            description: next,
+            originalDescription: next === bankText ? null : bankText,
+          },
+        });
+
+  if (updated.spendingCategory) {
+    await saveMappingsForTransaction(
+      userId,
+      { description: updated.description, originalDescription: updated.originalDescription },
+      updated.spendingCategory,
+      updated.spendingSubcategory ?? ""
+    );
+  }
+
+  return formatTransaction(updated);
+}
+
+/**
+ * Categorize ONLY the plan's uncategorized transactions, in one pass, using the
+ * user's learned mappings and the Transfer rule. A transaction that already has
+ * a category is never read into the update and never overwritten — the write
+ * itself is also guarded with `spendingCategory: null`, so a row categorized
+ * between the read and the write (another tab, a click) keeps what it was given.
+ */
+export async function autoCategorizeUncategorized(planId: string, userId: string) {
+  const plan = await prisma.spendingPlan.findFirst({
+    where: { id: planId, userId },
+    select: { id: true },
+  });
+  if (!plan) throw new AppError("Spending plan not found", 404);
+
+  const uncategorized = await prisma.transaction.findMany({
+    where: { import: { spendingPlanId: planId }, spendingCategory: null, deletedAt: null },
+    select: { id: true, description: true, type: true },
+  });
+  if (uncategorized.length === 0) {
+    return { total: 0, categorized: 0, transfers: 0 };
+  }
+
+  const learned = await autoCategorize(
+    userId,
+    uncategorized.map((t) => t.description)
+  );
+
+  const groups = new Map<string, { spendingCategory: string; spendingSubcategory: string; ids: string[] }>();
+  for (const t of uncategorized) {
+    const pick = suggestCategory(t, learned.get(t.description));
+    if (!pick) continue;
+    const key = `${pick.spendingCategory}\u0000${pick.spendingSubcategory}`;
+    const group = groups.get(key) ?? { ...pick, ids: [] };
+    group.ids.push(t.id);
+    groups.set(key, group);
+  }
+
+  if (groups.size > 0) {
+    await prisma.$transaction(
+      [...groups.values()].map((g) =>
+        prisma.transaction.updateMany({
+          where: { id: { in: g.ids }, spendingCategory: null },
+          data: { spendingCategory: g.spendingCategory, spendingSubcategory: g.spendingSubcategory },
+        })
+      )
+    );
+  }
+
+  const all = [...groups.values()];
+  if (all.some((g) => g.spendingCategory === "income")) {
+    await recomputeNetIncome(planId);
+  }
+
+  return {
+    total: uncategorized.length,
+    categorized: all.reduce((n, g) => n + g.ids.length, 0),
+    transfers: all
+      .filter((g) => g.spendingCategory === TRANSFER_CATEGORY)
+      .reduce((n, g) => n + g.ids.length, 0),
+  };
 }
 
 /** Update a transaction's account type */

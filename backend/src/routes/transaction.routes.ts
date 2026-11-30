@@ -4,8 +4,10 @@ import { requireAuth } from "../middleware/auth.js";
 import {
   assignCategorySchema,
   updateTransactionTypeSchema,
+  updateTransactionDescriptionSchema,
   accountTypeSchema,
   bulkDeleteTransactionsSchema,
+  bulkRestoreTransactionsSchema,
 } from "@csp/shared";
 import * as importService from "../services/import.service.js";
 import * as categoryMappingService from "../services/category-mapping.service.js";
@@ -19,6 +21,21 @@ transactionRoutes.patch("/:id/type", async (req, res, next) => {
   try {
     const { type } = updateTransactionTypeSchema.parse(req.body);
     const transaction = await importService.updateTransactionType(req.params.id, req.user!.sub, type);
+    res.json(transaction);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** PATCH /transactions/:id/description - Edit the description (also feeds category learning) */
+transactionRoutes.patch("/:id/description", async (req, res, next) => {
+  try {
+    const { description } = updateTransactionDescriptionSchema.parse(req.body);
+    const transaction = await importService.updateTransactionDescription(
+      req.params.id,
+      req.user!.sub,
+      description
+    );
     res.json(transaction);
   } catch (err) {
     next(err);
@@ -63,6 +80,17 @@ transactionRoutes.post("/bulk-delete", async (req, res, next) => {
   }
 });
 
+/** POST /transactions/bulk-restore - Restore several soft-deleted transactions at once */
+transactionRoutes.post("/bulk-restore", async (req, res, next) => {
+  try {
+    const { transactionIds } = bulkRestoreTransactionsSchema.parse(req.body);
+    await importService.bulkRestoreTransactions(transactionIds, req.user!.sub);
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
 /** PATCH /transactions/:id/restore - Restore a soft-deleted transaction */
 transactionRoutes.patch("/:id/restore", async (req, res, next) => {
   try {
@@ -84,11 +112,12 @@ transactionRoutes.put("/:id", async (req, res, next) => {
       data.spendingSubcategory
     );
 
-    // Also save to category memory if a category was assigned
+    // Also save to category memory if a category was assigned — under both the
+    // displayed description and, if it was edited, the bank's original text.
     if (data.spendingCategory) {
-      await categoryMappingService.saveMappingFromDescription(
+      await categoryMappingService.saveMappingsForTransaction(
         req.user!.sub,
-        (transaction as any).description,
+        transaction,
         data.spendingCategory,
         data.spendingSubcategory ?? ""
       );

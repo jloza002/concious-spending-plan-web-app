@@ -41,6 +41,31 @@ export async function saveMappingFromDescription(
   });
 }
 
+/**
+ * Learn a category for a transaction under every wording it's known by: the
+ * displayed description and, if the user edited it, the bank's original text.
+ * Future imports carry the bank's wording, so learning only the edited text
+ * would never fire for them; learning only the original would ignore the
+ * cleaned-up name the user chose.
+ */
+export async function saveMappingsForTransaction(
+  userId: string,
+  tx: { description: string; originalDescription?: string | null },
+  spendingCategory: string,
+  spendingSubcategory: string
+) {
+  const seen = new Set<string>();
+  for (const text of [tx.description, tx.originalDescription]) {
+    if (!text) continue;
+    const norm = normalizeDescription(text);
+    // Skip wordings that normalize to nothing (e.g. all punctuation/digits) — a
+    // blank memory key would match every description that also normalizes blank.
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    await saveMappingFromDescription(userId, text, spendingCategory, spendingSubcategory);
+  }
+}
+
 /** Delete a category mapping */
 export async function deleteMapping(mappingId: string, userId: string) {
   const mapping = await prisma.categoryMapping.findFirst({

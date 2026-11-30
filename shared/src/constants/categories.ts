@@ -82,6 +82,16 @@ export const DEFAULT_INCOME = [
   "Interest / Dividends",
 ];
 
+/**
+ * System-level "Transfer" category — money moving between the user's own
+ * accounts (an outgoing transfer and its matching incoming one). Deliberately
+ * NOT a PlanSection: it has no line items, no target range, and is excluded
+ * from every plan total (fixed costs, income, savings, guilt-free) because
+ * those all aggregate by a specific spendingCategory value.
+ */
+export const TRANSFER_CATEGORY = "transfer";
+export const TRANSFER_LABEL = "Transfer";
+
 /** Net Worth field labels */
 export const NET_WORTH_FIELDS = [
   "Assets",

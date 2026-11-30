@@ -65,12 +65,16 @@ promote to `Main` — never push `Main` unprompted, even after a clean pass.
 - **Then** August still has its ten, unchanged
 - **And** stepping from January back one month lands on **December of the previous year**
 
-### B5 — Copy last month's budget
-- **Given** a month with a budget, and the next month empty
-- **When** opening the empty month
-- **Then** a "Copy <month>'s budget" button appears; using it pre-fills the same categories and amounts
+### B5 — A new plan carries last month's budget forward automatically
+*(Replaces the old manual "Copy last month's budget" button, which is gone.)*
+- **Given** a month with a budget, and no plan yet for the month after it
+- **When** creating the next month's plan
+- **Then** that month's Budget page already shows the same categories and amounts — no button, no extra step
 - **And** editing the new month does not change the one it was copied from
-- **And** the button is absent once the month has any targets
+- **And** the Budget page has no "Copy <month>'s budget" button at all
+- **And** a month that already has its own budget (set ahead of time) is NOT overwritten by creating its plan
+- **And** archived categories are skipped, and a skipped month is bridged (creating March after budgeting January copies January)
+- **And** a locked or earlier plan's budget is never altered by creating a later plan
 
 ### B6 — Planned vs actual on the plan page
 - **Given** a plan whose month has budgets, and categorized transactions
@@ -565,6 +569,92 @@ batch went live on Test.
 - **Then** its row shows `2026-08-07` right away, the same short form every
   other row uses — not a full ISO timestamp
   (`2026-08-07T00:00:00.000Z`) that only self-corrects after a refresh
+
+---
+
+## Transactions page enhancements + plan carry-over (2026-08-08)
+
+### TX1 — Dates read MM/dd/yyyy
+- **Given** transactions dated 2026-08-07 and 2026-12-31
+- **Then** the Transactions table, the Deleted Transactions table, and the import preview show `08/07/2026` and `12/31/2026`
+- **And** the date filter's From/To inputs and a CSV you upload are unaffected
+
+### TX2 — Descriptions expand and can be renamed
+- **Given** a transaction with a long description, truncated in the table
+- **When** clicking the description text
+- **Then** it expands to wrap the full text; clicking again collapses it
+- **When** hovering the row and clicking ✎, typing a new description, and pressing Save (or Enter)
+- **Then** the row shows the new text immediately and keeps it after a refresh
+- **And** Esc or ✕ cancels without saving; an empty description is rejected
+- **And** expanding a renamed row shows "Bank text: <the original>"
+
+### TX3 — A renamed, categorized transaction teaches the category memory
+- **Given** a categorized transaction "AMZN Mktp US*2K4TT1" in Subscriptions
+- **When** renaming it to "Amazon"
+- **Then** Settings → Category memory gains an entry for "amazon" → Subscriptions (and keeps the one for the original wording)
+- **And** a later import containing either "Amazon" or "AMZN Mktp US*…" arrives already categorized Subscriptions
+- **And** renaming an UNcategorized transaction teaches nothing until it is categorized
+- **And** re-importing the same bank row is still flagged a duplicate of the renamed one
+
+### TX4 — Auto-Categorize warns first and only touches uncategorized rows
+- **Given** a plan with some categorized and some uncategorized transactions
+- **When** clicking Auto-Categorize
+- **Then** a confirmation explains it will only fill in uncategorized transactions, leaves categorized ones as they are, marks transfers, and leaves unrecognized rows alone — nothing changes until confirming
+- **When** choosing Cancel
+- **Then** nothing changes
+- **When** confirming
+- **Then** only previously-uncategorized rows gain categories (a summary banner reports "Categorized N of M"), and every already-categorized row keeps exactly the category it had — even when its description matches a different learned mapping
+- **And** the button is hidden when nothing is uncategorized
+
+### TX5 — Add Transaction has an Account dropdown
+- **Given** the "+ Add Transaction" modal
+- **Then** an Account selector offers Not set / Credit Card / Checking / Savings — the same options as the Account column
+- **When** adding a transaction with Checking chosen
+- **Then** its Account column shows Checking right away; choosing Not set leaves it "—"
+
+### TX6 — Bulk restore from Deleted Transactions
+- **Given** several deleted transactions
+- **When** ticking some, then clicking Restore Selected
+- **Then** exactly those return to the Transactions table, disappear from the deleted list, and a "N selected" bar shows while any are ticked
+- **And** the header checkbox selects/deselects all deleted rows and shows a partial state
+- **And** restoring income-tagged rows recomputes Net Monthly Income
+- **And** a request including another account's transaction id restores nothing (404)
+
+### TX7 — Transfers are auto-categorized and kept out of the plan
+- **Given** an import with "ONLINE TRANSFER TO SAVINGS" (−500) and "TRANSFER FROM CHECKING" (+500)
+- **Then** both arrive categorized **Transfer** (indigo chip), the outgoing and the incoming leg
+- **And** neither counts toward Fixed Costs, Income, Savings, or Guilt-Free — plan totals and the dashboard are unchanged by them
+- **And** rows already typed "Adjustment" by the bank (XFER / PARTNERFI / ACCT_) are treated as transfers too
+- **And** a "ZELLE … TRANSFER" deposit is NOT a transfer and can still be tagged Income
+- **And** a learned mapping the user already made for that description wins over the transfer rule
+- **When** running Auto-Categorize on existing uncategorized transfers
+- **Then** they are marked Transfer
+- **And** Transfer is selectable from any row's dropdown (outgoing or incoming) and filterable under Category
+
+### TX8 — Sum transaction total
+- **Given** the Transactions page with Filters closed
+- **Then** there is no Sum button
+- **When** opening Filters
+- **Then** a "Sum transaction total" button is in the filter bar
+- **When** clicking it
+- **Then** it shows "Total of N transactions: $X" — the net of exactly the filtered rows (spending negative, deposits positive)
+- **And** changing a filter updates the total live; clicking "Hide total" hides it
+
+### TX9 — Category dropdown polish
+- **Given** any transaction's category dropdown
+- **Then** the trigger shows a colored chip by kind (Fixed Costs teal, Income green, Transfer indigo, Uncategorized dashed), the open menu has sticky group headers (Fixed Costs / Income / Transfer), and the current choice shows a ✓
+- **And** Edit categories still adds/renames/deletes Fixed Cost and Income categories, and never offers rename/delete for Transfer
+
+### TX10 — Deleted Transactions table matches the Transactions table width
+- **Given** both tables expanded on a wide screen
+- **Then** their left and right edges line up (same max width)
+
+### PL1 — A new plan carries net worth forward
+- **Given** a previous plan with Assets $42,000, Investments $18,500, Savings $9,200, Debt $6,400
+- **When** creating the next month's plan
+- **Then** its Net Worth section starts with exactly those four values
+- **And** the previous plan's values are unchanged
+- **And** a user's first-ever plan starts at $0
 
 ---
 

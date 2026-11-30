@@ -1,5 +1,6 @@
 import { prisma } from "../db/client.js";
 import { AppError } from "../middleware/error-handler.js";
+import { MAX_BUDGET_CATEGORIES } from "@csp/shared";
 import type { BudgetTargetItemInput } from "@csp/shared";
 
 /** Shape returned to the client — label is denormalized off the category. */
@@ -38,6 +39,59 @@ export async function getBudgetTargets(
     year: row.year,
     amount: Number(row.amount),
   }));
+}
+
+/**
+ * Carry the most recent earlier month's budget into a (new) month.
+ *
+ * Called when a plan is created so the user never has to rebuild the budget by
+ * hand. "Most recent earlier month that HAS a budget" rather than strictly the
+ * month before, so a skipped month doesn't break the chain. Never overwrites: a
+ * month that already has any budget rows (e.g. set ahead of time on the Budget
+ * page) is left exactly as it is. Archived categories are skipped — they can't
+ * be re-budgeted — and the ten-category cap is preserved.
+ *
+ * Returns how many targets were copied (0 when there was nothing to carry).
+ */
+export async function copyLatestBudgetForward(
+  userId: string,
+  month: number,
+  year: number
+): Promise<number> {
+  const alreadyBudgeted = await prisma.budgetTarget.count({ where: { userId, month, year } });
+  if (alreadyBudgeted > 0) return 0;
+
+  const latest = await prisma.budgetTarget.findFirst({
+    where: { userId, OR: [{ year: { lt: year } }, { year, month: { lt: month } }] },
+    orderBy: [{ year: "desc" }, { month: "desc" }],
+    select: { month: true, year: true },
+  });
+  if (!latest) return 0;
+
+  const source = await prisma.budgetTarget.findMany({
+    where: {
+      userId,
+      month: latest.month,
+      year: latest.year,
+      userCategory: { section: "fixed_costs", deletedAt: null },
+    },
+    orderBy: { createdAt: "asc" },
+    take: MAX_BUDGET_CATEGORIES,
+    select: { userCategoryId: true, amount: true },
+  });
+  if (source.length === 0) return 0;
+
+  const result = await prisma.budgetTarget.createMany({
+    data: source.map((t) => ({
+      userId,
+      userCategoryId: t.userCategoryId,
+      month,
+      year,
+      amount: t.amount,
+    })),
+    skipDuplicates: true,
+  });
+  return result.count;
 }
 
 /**

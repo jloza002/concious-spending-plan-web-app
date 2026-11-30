@@ -47,6 +47,7 @@ const tx = (overrides: Partial<Transaction>): Transaction => ({
   transactionDate: "2026-08-05",
   postDate: "2026-08-06",
   description: "TEST",
+  originalDescription: null,
   originalCategory: null,
   type: "Sale",
   amount: -100,

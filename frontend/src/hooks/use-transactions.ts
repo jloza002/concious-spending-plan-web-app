@@ -236,13 +236,78 @@ export function useDeleteAllTransactions(planId: string) {
   });
 }
 
-/** Auto-categorize transactions using memory */
+export interface AutoCategorizeResult {
+  /** Uncategorized transactions that were considered. */
+  total: number;
+  /** How many of them got a category. */
+  categorized: number;
+  /** Of those, how many were recognized as account transfers. */
+  transfers: number;
+}
+
+/**
+ * Auto-categorize the plan's UNCATEGORIZED transactions, server-side in one
+ * pass. Anything that already has a category is never touched.
+ */
 export function useAutoCategorize(planId: string) {
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (descriptions: string[]) =>
-      api.post<Record<string, { spendingCategory: string; spendingSubcategory: string; timesUsed: number }>>(
-        `/plans/${planId}/auto-categorize`,
-        { descriptions }
-      ),
+    mutationFn: () =>
+      api.post<AutoCategorizeResult>(`/plans/${planId}/auto-categorize-uncategorized`, {}),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["transactions", planId] });
+      // Tagging deposits as income recomputes the plan's net income server-side.
+      queryClient.invalidateQueries({ queryKey: ["plan"] });
+      queryClient.invalidateQueries({ queryKey: ["plans"] });
+    },
+  });
+}
+
+/** Edit a transaction's description — optimistic. The server also teaches the category memory. */
+export function useUpdateTransactionDescription(planId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ transactionId, description }: { transactionId: string; description: string }) =>
+      api.patch<Transaction>(`/transactions/${transactionId}/description`, { description }),
+    onMutate: async ({ transactionId, description }) => {
+      await queryClient.cancelQueries({ queryKey: ["transactions", planId] });
+      const previous = queryClient.getQueryData<Transaction[]>(["transactions", planId]);
+      queryClient.setQueryData<Transaction[]>(
+        ["transactions", planId],
+        (old) =>
+          old?.map((t) =>
+            t.id === transactionId
+              ? { ...t, description, originalDescription: t.originalDescription ?? t.description }
+              : t
+          )
+      );
+      return { previous };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(["transactions", planId], context.previous);
+      }
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["transactions", planId] });
+      // The new wording is now in the category memory (Settings → Category memory).
+      queryClient.invalidateQueries({ queryKey: ["category-mappings"] });
+    },
+  });
+}
+
+/** Restore several soft-deleted transactions at once */
+export function useBulkRestoreTransactions(planId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (transactionIds: string[]) =>
+      api.post(`/transactions/bulk-restore`, { transactionIds }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["transactions", planId] });
+      queryClient.invalidateQueries({ queryKey: ["transactions", planId, "deleted"] });
+      // Restoring an income-tagged transaction recomputes this plan's net income.
+      queryClient.invalidateQueries({ queryKey: ["plan", planId] });
+      queryClient.invalidateQueries({ queryKey: ["plans"] });
+    },
   });
 }

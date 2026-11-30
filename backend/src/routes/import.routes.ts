@@ -70,6 +70,20 @@ importRoutes.delete("/:id/transactions", async (req, res, next) => {
   }
 });
 
+/**
+ * POST /plans/:id/auto-categorize-uncategorized - Categorize this plan's
+ * uncategorized transactions (learned mappings + the Transfer rule). Already
+ * categorized transactions are never touched.
+ */
+importRoutes.post("/:id/auto-categorize-uncategorized", async (req, res, next) => {
+  try {
+    const result = await importService.autoCategorizeUncategorized(req.params.id, req.user!.sub);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 /** POST /plans/:id/auto-categorize - Auto-categorize using memory */
 importRoutes.post("/:id/auto-categorize", async (req, res, next) => {
   try {

@@ -234,6 +234,10 @@ model Transaction {
   transactionDate DateTime @map("transaction_date") @db.Date
   postDate        DateTime @map("post_date") @db.Date
   description     String  @db.VarChar(500)
+  // The bank's text, captured the first time the user edits `description`.
+  // Kept so category learning and duplicate detection can still recognize the
+  // row by what future imports will actually contain.
+  originalDescription String? @map("original_description") @db.VarChar(500)
   originalCategory String? @map("original_category") @db.VarChar(100)
   type            String  @db.VarChar(20) // 'Sale', 'Return', 'Payment', 'Adjustment', 'Debit', 'Credit'
   amount          Decimal @db.Decimal(12, 2)
