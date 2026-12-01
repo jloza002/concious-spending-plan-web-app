@@ -337,9 +337,9 @@ export default function HelpPage() {
                 — not in fixed costs, income, savings, or guilt-free spending.
               </p>
               <p>
-                The app finds transfers by <strong>matching the two sides</strong>. Import your checking
-                statement and your savings statement into the same plan, and any withdrawal from one with a
-                deposit of the <strong>same amount</strong>{" "}
+                The app finds transfers by <strong>matching the two sides</strong>. Import the statements for
+                both accounts into the same plan — checking and savings, two checking accounts, or two savings
+                accounts — and any withdrawal from one with a deposit of the <strong>same amount</strong>{" "}
                 into the other, dated <strong>within 3 days</strong>, is marked Transfer on both sides.
               </p>
               <p>
@@ -347,7 +347,10 @@ export default function HelpPage() {
                 be going anywhere. The matching happens when the second account&apos;s file is imported: its
                 rows are checked against the transactions already in the plan. For this to work, choose the
                 right account type (<em>Checking Account</em>{" "}
-                or <em>Savings Account</em>) when you import each file.{" "}
+                or <em>Savings Account</em>) when you import each file, and{" "}
+                <strong>import each account in its own file</strong>{" "}
+                — two checking (or two savings) accounts are told apart by which import they came from, so a
+                purchase and its refund in one account are never mistaken for a transfer.{" "}
                 <strong>Auto-Categorize</strong>{" "}
                 looks for the same pairs among transactions that are still uncategorized. Zelle, Venmo,
                 Cash App, and PayPal rows are never matched — money you received that way is still a deposit
@@ -428,10 +431,10 @@ export default function HelpPage() {
                 going out) can&apos;t be tagged Income. Untagging the last income transaction reverts to the
                 manual field.</p>
               <p><strong>A transfer wasn&apos;t marked Transfer.</strong>{" "}
-                Both sides need to be in the plan, so import the other account too, with the right account
-                type (Checking or Savings) on each import. The two amounts must match to the cent and be no
-                more than 3 days apart. Transfers to a credit card or between two checking accounts aren&apos;t
-                matched — pick <em>Transfer</em>{" "}
+                Both sides need to be in the plan, so import the other account too, in its own file, with the
+                right account type (Checking or Savings) on each import. The two amounts must match to the cent
+                and be no more than 3 days apart. Two accounts of the same type that came in one combined file,
+                and payments to a credit card, aren&apos;t matched — pick <em>Transfer</em>{" "}
                 from the category dropdown for those.</p>
               <p><strong>Auto-Categorize didn&apos;t change a transaction.</strong>{" "}
                 It only touches transactions that have no category yet, and it runs once per plan — the button

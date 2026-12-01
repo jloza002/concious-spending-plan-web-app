@@ -1899,7 +1899,7 @@ function TransactionsPageContent({ planId }: { planId: string }) {
                 <span className="opacity-80">
                   {lastImportSummary.categorized} auto-categorized
                   {lastImportSummary.transferPairs > 0 && (
-                    <> · {lastImportSummary.transferPairs} transfer{lastImportSummary.transferPairs === 1 ? "" : "s"} matched between checking and savings</>
+                    <> · {lastImportSummary.transferPairs} transfer{lastImportSummary.transferPairs === 1 ? "" : "s"} matched between your accounts</>
                   )}
                   {lastImportSummary.skippedDuplicates > 0 && (
                     <> · {lastImportSummary.skippedDuplicates} duplicate{lastImportSummary.skippedDuplicates === 1 ? "" : "s"} skipped</>
@@ -2355,7 +2355,7 @@ function TransactionsPageContent({ planId }: { planId: string }) {
               </p>
               <ul className="text-xs text-gray-600 font-sans space-y-1.5 list-disc pl-4">
                 <li>Transactions that <strong>already have a category are not changed</strong>.</li>
-                <li>Money that leaves checking and lands in savings (or the reverse) for the same amount within 3 days is marked <strong>Transfer</strong> and kept out of your plan.</li>
+                <li>Money that leaves one of your checking or savings accounts and lands in another for the same amount within 3 days is marked <strong>Transfer</strong> and kept out of your plan.</li>
                 <li>Anything the app doesn&apos;t recognize stays uncategorized for you to set.</li>
                 <li>You can change any result afterward from the category dropdown.</li>
               </ul>

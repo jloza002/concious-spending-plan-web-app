@@ -43,6 +43,8 @@ function stored(id: string, overrides: Record<string, unknown> = {}) {
     amount: -500,
     accountType: "checking",
     description: "Online Transfer to SAV ...4821",
+    importId: "imp-1",
+    isManual: false,
     ...overrides,
   };
 }
@@ -113,6 +115,32 @@ describe("importTransactions — transfers", () => {
     expect(result.transferPairs).toBe(1);
     // The response carries the rows as they are after labeling.
     expect(result.transactions).toEqual([{ id: "refetched" }]);
+  });
+
+  it("treats a second checking import as another account and pairs checking → checking", async () => {
+    mockPrisma.transactionImport.create.mockResolvedValue({ id: "imp-2", transactions: [{ id: "c2-in" }] });
+    pairingCandidates = [
+      stored("c1-out", { description: "Online Transfer to CHK ...5502" }), // first checking account
+      stored("c2-in", { amount: 500, importId: "imp-2", description: "Online Transfer from CHK ...1937" }),
+    ];
+
+    const result = await importTransactions(PLAN, USER, [csvRow({ amount: 500, accountType: "checking" })]);
+
+    expect([...mockPrisma.transaction.updateMany.mock.calls[0][0].where.id.in].sort()).toEqual(["c1-out", "c2-in"]);
+    expect(result.transferPairs).toBe(1);
+  });
+
+  it("does not pair a charge and refund that both came in with the same checking import", async () => {
+    mockPrisma.transactionImport.create.mockResolvedValue({ id: "imp-1", transactions: [{ id: "buy" }, { id: "refund" }] });
+    pairingCandidates = [
+      stored("buy", { description: "BEST BUY" }),
+      stored("refund", { amount: 500, description: "BEST BUY RETURN" }),
+    ];
+
+    const result = await importTransactions(PLAN, USER, [csvRow(), csvRow()]);
+
+    expect(mockPrisma.transaction.updateMany).not.toHaveBeenCalled();
+    expect(result.transferPairs).toBe(0);
   });
 
   it("never pairs two older rows the user left uncategorized", async () => {

@@ -1,18 +1,23 @@
 /**
  * Detects money moving between the user's own checking and savings accounts:
- * the same amount leaving one and arriving in the other within a few days.
+ * the same amount leaving one and arriving in another within a few days.
  * Both legs get the system "Transfer" category so they stay out of every plan
  * total.
  *
  * Nothing is decided from a single account's rows. "Online Transfer to SAV"
  * could be going anywhere, so a lone leg stays uncategorized until the other
  * account's export is imported and the matching leg shows up.
+ *
+ * The app only knows an account's type, not which account it is, so two legs
+ * of the same type (checking → checking, savings → savings) are treated as
+ * different accounts only when they came from different CSV imports — within
+ * one account, a charge and a same-amount refund are not a transfer.
  */
 
 /** How far apart (in days) the two legs of a transfer may be dated. */
 export const TRANSFER_MATCH_WINDOW_DAYS = 3;
 
-/** Transfers are only paired between these account types, one leg in each. */
+/** Transfers are only paired between accounts of these types. */
 export const TRANSFER_ACCOUNT_TYPES = ["checking", "savings"] as const;
 
 /**
@@ -31,10 +36,13 @@ export interface TransferCandidate {
   amount: number;
   accountType: string | null;
   description: string;
+  /** The CSV import the row came from — stands in for "which account". */
+  importId: string;
+  isManual: boolean;
 }
 
 /**
- * Pair outgoing legs with incoming legs of the same amount in the other
+ * Pair outgoing legs with incoming legs of the same amount in another
  * account, within TRANSFER_MATCH_WINDOW_DAYS. Each transaction joins at most
  * one pair; when several could match, the closest dates pair first.
  *
@@ -64,7 +72,7 @@ export function findTransferPairs(
   for (const out of eligible) {
     if (out.amount >= 0) continue;
     for (const inc of incomingByCents.get(-toCents(out.amount)) ?? []) {
-      if (inc.accountType === out.accountType) continue;
+      if (!areDifferentAccounts(out, inc)) continue;
       if (mustInclude && !mustInclude.has(out.id) && !mustInclude.has(inc.id)) continue;
       const gap = Math.abs(inc.transactionDate.getTime() - out.transactionDate.getTime()) / DAY_MS;
       if (gap > TRANSFER_MATCH_WINDOW_DAYS) continue;
@@ -84,6 +92,16 @@ export function findTransferPairs(
     pairs.push([o.outId, o.inId]);
   }
   return pairs;
+}
+
+/**
+ * Checking vs savings is always two accounts. Two rows of the same type are
+ * two accounts only if they arrived in different CSV imports; a manually added
+ * row gets an import of its own, so it can't vouch for being another account.
+ */
+function areDifferentAccounts(a: TransferCandidate, b: TransferCandidate): boolean {
+  if (a.accountType !== b.accountType) return true;
+  return !a.isManual && !b.isManual && a.importId !== b.importId;
 }
 
 function toCents(amount: number): number {

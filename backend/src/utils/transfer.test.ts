@@ -8,6 +8,8 @@ function tx(id: string, overrides: Partial<TransferCandidate> = {}): TransferCan
     amount: -500,
     accountType: "checking",
     description: "Online Transfer to SAV ...4821",
+    importId: "imp-1",
+    isManual: false,
     ...overrides,
   };
 }
@@ -33,7 +35,7 @@ describe("findTransferPairs", () => {
     expect(
       findTransferPairs([
         tx("a", { description: "Online Transfer to SAV ...4821" }),
-        tx("b", { amount: 300, description: "Online Transfer from SAV ...4821" }),
+        tx("b", { amount: 500, description: "Online Transfer from SAV ...4821" }),
       ])
     ).toEqual([]);
   });
@@ -65,8 +67,40 @@ describe("findTransferPairs", () => {
     expect(outside).toEqual([]);
   });
 
-  it("does not pair two legs in the same account type", () => {
-    expect(findTransferPairs([tx("out"), tx("in", { amount: 500, accountType: "checking" })])).toEqual([]);
+  it("does not pair a charge and a same-amount refund within one account's import", () => {
+    expect(
+      findTransferPairs([
+        tx("charge", { description: "BEST BUY" }),
+        tx("refund", { amount: 500, description: "BEST BUY RETURN" }),
+      ])
+    ).toEqual([]);
+  });
+
+  it("pairs checking → checking when the legs came from different imports", () => {
+    const pairs = findTransferPairs([
+      tx("out", { importId: "imp-chase" }),
+      tx("in", { amount: 500, importId: "imp-ally" }),
+    ]);
+    expect(pairs).toEqual([["out", "in"]]);
+  });
+
+  it("pairs savings → savings when the legs came from different imports", () => {
+    const pairs = findTransferPairs([
+      tx("out", { accountType: "savings", importId: "imp-1" }),
+      tx("in", { accountType: "savings", amount: 500, importId: "imp-2" }),
+    ]);
+    expect(pairs).toEqual([["out", "in"]]);
+  });
+
+  it("does not take a manually added row as proof of a second account of the same type", () => {
+    expect(
+      findTransferPairs([tx("out"), tx("in", { amount: 500, importId: "imp-manual", isManual: true })])
+    ).toEqual([]);
+  });
+
+  it("still pairs checking ↔ savings inside a single file that holds both accounts", () => {
+    const pairs = findTransferPairs([tx("out"), tx("in", { amount: 500, accountType: "savings" })]);
+    expect(pairs).toEqual([["out", "in"]]);
   });
 
   it("ignores credit cards and rows with no account type", () => {

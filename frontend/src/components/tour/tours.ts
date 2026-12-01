@@ -68,7 +68,7 @@ export const TRANSACTIONS_TOUR: TourStep[] = [
   },
   {
     title: "Auto-Categorize asks first, and runs once",
-    body: "Auto-Categorize only fills in transactions that have no category — anything you've already set stays put — and shows what it will do before it runs. It can be used once per plan, then it's greyed out. Once both your checking and savings are imported, money moved between them is matched up, marked Transfer, and kept out of your plan.",
+    body: "Auto-Categorize only fills in transactions that have no category — anything you've already set stays put — and shows what it will do before it runs. It can be used once per plan, then it's greyed out. Once two of your checking or savings accounts are imported, money moved between them is matched up, marked Transfer, and kept out of your plan.",
   },
   {
     selector: '[data-tour="tx-filters"]',

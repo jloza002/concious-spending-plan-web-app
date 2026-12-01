@@ -633,19 +633,31 @@ batch went live on Test.
 - **And** restoring income-tagged rows recomputes Net Monthly Income
 - **And** a request including another account's transaction id restores nothing (404)
 
-### TX7 — Transfers are matched across checking and savings, and kept out of the plan (revised 2026-11-30)
-Fixtures: [`docs/fixtures/qa-dec-2026-checking.csv`](fixtures/qa-dec-2026-checking.csv) (12 rows) and
-[`docs/fixtures/qa-dec-2026-savings.csv`](fixtures/qa-dec-2026-savings.csv) (5 rows) — four
-transfers each way ($500, $300, $250, $600), plus a "Zelle Transfer to Jordan Smith" and ordinary rows.
+### TX7 — Transfers are matched between the user's accounts, and kept out of the plan (revised 2026-11-30)
+Fixtures (each file is one account):
+- [`qa-dec-2026-checking.csv`](fixtures/qa-dec-2026-checking.csv) — checking …1937, 13 rows
+- [`qa-dec-2026-savings.csv`](fixtures/qa-dec-2026-savings.csv) — savings …4821, 6 rows
+- [`qa-dec-2026-checking-2.csv`](fixtures/qa-dec-2026-checking-2.csv) — a second checking …5502, 5 rows
+- [`qa-dec-2026-savings-2.csv`](fixtures/qa-dec-2026-savings-2.csv) — a second savings …7710, 2 rows
+
+Checking …1937 ↔ savings …4821 have four transfers each way ($500, $300, $250, $600); checking …1937 →
+checking …5502 moves $400 (legs a day apart); savings …4821 → savings …7710 moves $150. Checking …5502 also
+has a Target purchase and its same-amount refund, and checking …1937 has a "Zelle Transfer to Jordan Smith".
 - **Given** a new plan with no transactions
-- **When** importing only the checking file with account type **Checking Account**
-- **Then** nothing is marked Transfer — "Online Transfer to SAV …" and "XFER TO SAVINGS …" rows stay **Uncategorized** (a single account can't prove a transfer, whatever the wording or bank type)
-- **When** importing the savings file with account type **Savings Account**
-- **Then** the banner adds "4 transfers matched between checking and savings"
+- **When** importing only `qa-dec-2026-checking.csv` with account type **Checking Account**
+- **Then** nothing is marked Transfer — "Online Transfer to SAV …", "Online Transfer to CHK …", and "XFER TO SAVINGS …" rows stay **Uncategorized** (a single account can't prove a transfer, whatever the wording or bank type)
+- **When** importing `qa-dec-2026-savings.csv` with account type **Savings Account**
+- **Then** the banner adds "4 transfers matched between your accounts"
 - **And** all 8 legs — the 4 just-imported savings rows **and** the 4 checking rows already in the plan — show **Transfer** (indigo chip)
-- **And** "Zelle Transfer to Jordan Smith", paychecks, rent, and the savings interest stay uncategorized
+- **And** the $400 "to CHK …5502" and $150 "to SAV …7710" rows stay uncategorized — their other accounts aren't in yet
+- **When** importing `qa-dec-2026-checking-2.csv` with account type **Checking Account**
+- **Then** the banner adds "1 transfer matched" — the $400 out of checking …1937 and the $400 into checking …5502 are both **Transfer** (checking → checking, told apart because they came from different imports)
+- **And** the Target purchase and its $32.50 refund stay uncategorized — both came in with the same import, so they're one account
+- **When** importing `qa-dec-2026-savings-2.csv` with account type **Savings Account**
+- **Then** the banner adds "1 transfer matched" — the $150 legs in savings …4821 and savings …7710 are both **Transfer** (savings → savings)
+- **And** "Zelle Transfer to Jordan Smith", paychecks, rent, the ATM withdrawal, Netflix, and both interest payments stay uncategorized
 - **And** no Transfer row counts toward Fixed Costs, Income, Savings, or Guilt-Free — plan totals and the dashboard are unchanged by them
-- **And** a match needs the same amount to the cent, one money-out and one money-in, one in Checking and the other in Savings, dated no more than 3 days apart — two rows in the same account type, a credit-card row, or legs 4+ days apart are not matched
+- **And** a match needs the same amount to the cent, one money-out and one money-in, dated no more than 3 days apart, in two different accounts: Checking ↔ Savings, or two accounts of the same type imported in separate files. Two same-type rows from one import, a manually added row standing in for a second same-type account, a credit-card row, or legs 4+ days apart are not matched
 - **And** two equal transfers in the same month pair one-to-one (closest dates first), never one leg to two
 - **When** a matched pair is set back to Uncategorized and a third, unrelated file is imported
 - **Then** that older pair is not re-labeled (only pairs involving newly imported rows are matched on import)

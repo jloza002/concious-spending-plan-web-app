@@ -53,7 +53,7 @@ function formatTransaction(t: RawTransactionRow) {
 }
 
 /**
- * Label checking ↔ savings transfer pairs among the plan's uncategorized
+ * Label transfer pairs between the user's checking/savings accounts among the plan's uncategorized
  * transactions (see findTransferPairs). With `newIds`, only pairs that include
  * at least one of those rows count. The write is guarded with
  * `spendingCategory: null`, so a row categorized in the meantime keeps what it
@@ -67,7 +67,15 @@ async function labelTransferPairs(planId: string, newIds?: ReadonlySet<string>):
       deletedAt: null,
       accountType: { in: [...TRANSFER_ACCOUNT_TYPES] },
     },
-    select: { id: true, transactionDate: true, amount: true, accountType: true, description: true },
+    select: {
+      id: true,
+      transactionDate: true,
+      amount: true,
+      accountType: true,
+      description: true,
+      importId: true,
+      isManual: true,
+    },
   });
   const pairs = findTransferPairs(
     candidates.map((c) => ({ ...c, amount: Number(c.amount) })),
