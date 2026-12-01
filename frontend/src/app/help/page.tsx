@@ -337,15 +337,27 @@ export default function HelpPage() {
                 — not in fixed costs, income, savings, or guilt-free spending.
               </p>
               <p>
-                The app marks transactions as Transfer for you, both on import and when you click{" "}
-                <strong>Auto-Categorize</strong>, whenever the description says transfer (or &quot;xfer&quot;) or
-                your bank typed the row as a transfer. Zelle, Venmo, Cash App, and PayPal rows are left alone —
-                money you received that way is still a deposit you can tag as Income.
+                The app finds transfers by <strong>matching the two sides</strong>. Import your checking
+                statement and your savings statement into the same plan, and any withdrawal from one with a
+                deposit of the <strong>same amount</strong>{" "}
+                into the other, dated <strong>within 3 days</strong>, is marked Transfer on both sides.
               </p>
               <p>
-                To mark one yourself, open its category dropdown and choose <strong>Transfer</strong>{" "}
-                — it&apos;s available for both the outgoing and incoming side. Transfers show in a distinct
-                color so they&apos;re easy to spot, and you can filter the list by <em>Transfer</em>{" "}
+                Importing just one account never marks anything as Transfer — on its own, a withdrawal could
+                be going anywhere. The matching happens when the second account&apos;s file is imported: its
+                rows are checked against the transactions already in the plan. For this to work, choose the
+                right account type (<em>Checking Account</em>{" "}
+                or <em>Savings Account</em>) when you import each file.{" "}
+                <strong>Auto-Categorize</strong>{" "}
+                looks for the same pairs among transactions that are still uncategorized. Zelle, Venmo,
+                Cash App, and PayPal rows are never matched — money you received that way is still a deposit
+                you can tag as Income.
+              </p>
+              <p>
+                To mark one yourself — for example a payment to a credit card, which isn&apos;t matched
+                automatically — open its category dropdown and choose <strong>Transfer</strong>. Transfers
+                show in a distinct color so they&apos;re easy to spot, and you can filter the list by{" "}
+                <em>Transfer</em>{" "}
                 like any other category.
               </p>
             </Section>
@@ -416,9 +428,11 @@ export default function HelpPage() {
                 going out) can&apos;t be tagged Income. Untagging the last income transaction reverts to the
                 manual field.</p>
               <p><strong>A transfer wasn&apos;t marked Transfer.</strong>{" "}
-                Detection looks for &quot;transfer&quot; or &quot;xfer&quot; in the description (or a transfer type from your
-                bank). If yours is worded differently, pick <em>Transfer</em>{" "}
-                from the category dropdown once — the app remembers it for next time.</p>
+                Both sides need to be in the plan, so import the other account too, with the right account
+                type (Checking or Savings) on each import. The two amounts must match to the cent and be no
+                more than 3 days apart. Transfers to a credit card or between two checking accounts aren&apos;t
+                matched — pick <em>Transfer</em>{" "}
+                from the category dropdown for those.</p>
               <p><strong>Auto-Categorize didn&apos;t change a transaction.</strong>{" "}
                 It only touches transactions that have no category yet, and it runs once per plan — the button
                 is greyed out afterward. For anything it missed or got wrong, just choose the category you want

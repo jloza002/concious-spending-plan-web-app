@@ -104,6 +104,14 @@ describe("updateTransactionDescription", () => {
     });
   });
 
+  it("never learns Transfer — that comes from pairing accounts, not from wording", async () => {
+    mockPrisma.transaction.findUnique.mockResolvedValue(
+      row({ description: "Online Transfer to SAV", spendingCategory: "transfer", spendingSubcategory: "Transfer" })
+    );
+    await updateTransactionDescription("tx-1", USER, "Move to savings");
+    expect(mockPrisma.categoryMapping.upsert).not.toHaveBeenCalled();
+  });
+
   it("learns nothing while the transaction is still uncategorized", async () => {
     mockPrisma.transaction.findUnique.mockResolvedValue(row());
     await updateTransactionDescription("tx-1", USER, "Amazon");

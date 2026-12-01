@@ -292,7 +292,7 @@ export const ANNOUNCEMENTS: Announcement[] = [
     id: "whats-new:transactions-upgrades:v1",
     title: "More control over your transactions",
     body:
-      "Click a description to read all of it, or the ✎ to rename it — the app learns your wording for next time. Auto-Categorize now asks first, only fills in uncategorized rows, and runs once per plan. Transfers between your own accounts get a Transfer category that stays out of your plan, you can sum up whatever you've filtered, and restore deleted transactions in bulk. New plans also start with last month's net worth and budget.",
+      "Click a description to read all of it, or the ✎ to rename it — the app learns your wording for next time. Auto-Categorize now asks first, only fills in uncategorized rows, and runs once per plan. Once you've imported both checking and savings, money moved between them is matched up and marked Transfer, which stays out of your plan. You can also sum up whatever you've filtered, and restore deleted transactions in bulk. New plans also start with last month's net worth and budget.",
     graphic: <TransactionsUpgradeGraphic />,
   },
   {

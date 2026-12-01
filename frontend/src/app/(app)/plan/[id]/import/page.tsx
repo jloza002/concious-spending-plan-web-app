@@ -1543,7 +1543,7 @@ function TransactionsPageContent({ planId }: { planId: string }) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deletedSelectedIds, setDeletedSelectedIds] = useState<Set<string>>(new Set());
   const [lastImportSummary, setLastImportSummary] = useState<
-    | { imported: number; categorized: number; skippedDuplicates: number; error?: string }
+    | { imported: number; categorized: number; skippedDuplicates: number; transferPairs: number; error?: string }
     | null
   >(null);
 
@@ -1719,16 +1719,21 @@ function TransactionsPageContent({ planId }: { planId: string }) {
       // The backend auto-categorizes during import (one pass against the user's
       // memory) so the returned rows already carry their categories — no
       // per-transaction follow-up requests needed.
-      const result = await importMutation.mutateAsync(rows) as { transactions: Transaction[] };
+      const result = await importMutation.mutateAsync(rows) as { transactions: Transaction[]; transferPairs?: number };
       const newTxs = result?.transactions ?? [];
 
       await queryClient.refetchQueries({ queryKey: ["transactions", planId], exact: true });
 
       const categorized = newTxs.filter((t) => !!t.spendingCategory).length;
-      setLastImportSummary({ imported: newTxs.length, categorized, skippedDuplicates });
+      setLastImportSummary({
+        imported: newTxs.length,
+        categorized,
+        skippedDuplicates,
+        transferPairs: result?.transferPairs ?? 0,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Import failed.";
-      setLastImportSummary({ imported: 0, categorized: 0, skippedDuplicates, error: message });
+      setLastImportSummary({ imported: 0, categorized: 0, skippedDuplicates, transferPairs: 0, error: message });
       throw err;
     }
   }
@@ -1893,6 +1898,9 @@ function TransactionsPageContent({ planId }: { planId: string }) {
                 <span className="font-semibold">Imported {lastImportSummary.imported} transaction{lastImportSummary.imported === 1 ? "" : "s"}.</span>{" "}
                 <span className="opacity-80">
                   {lastImportSummary.categorized} auto-categorized
+                  {lastImportSummary.transferPairs > 0 && (
+                    <> · {lastImportSummary.transferPairs} transfer{lastImportSummary.transferPairs === 1 ? "" : "s"} matched between checking and savings</>
+                  )}
                   {lastImportSummary.skippedDuplicates > 0 && (
                     <> · {lastImportSummary.skippedDuplicates} duplicate{lastImportSummary.skippedDuplicates === 1 ? "" : "s"} skipped</>
                   )}
@@ -2347,7 +2355,7 @@ function TransactionsPageContent({ planId }: { planId: string }) {
               </p>
               <ul className="text-xs text-gray-600 font-sans space-y-1.5 list-disc pl-4">
                 <li>Transactions that <strong>already have a category are not changed</strong>.</li>
-                <li>Transfers between your own accounts are marked <strong>Transfer</strong> and kept out of your plan.</li>
+                <li>Money that leaves checking and lands in savings (or the reverse) for the same amount within 3 days is marked <strong>Transfer</strong> and kept out of your plan.</li>
                 <li>Anything the app doesn&apos;t recognize stays uncategorized for you to set.</li>
                 <li>You can change any result afterward from the category dropdown.</li>
               </ul>

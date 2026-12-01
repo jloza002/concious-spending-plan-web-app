@@ -94,21 +94,43 @@ describe("autoCategorizeUncategorized", () => {
     expect(result).toEqual({ total: 4, categorized: 3, transfers: 0 });
   });
 
-  it("assigns the Transfer category to transfer-looking rows when nothing was learned", async () => {
+  it("after learned mappings, marks checking ↔ savings pairs as Transfer", async () => {
+    const leg = (id: string, accountType: string, amount: number) => ({
+      id,
+      description: "Online Transfer",
+      transactionDate: new Date("2026-12-02"),
+      amount,
+      accountType,
+    });
+    const rows = [leg("c1", "checking", -500), leg("s1", "savings", 500), { ...leg("k1", "checking", -20), description: "KROGER" }];
+    mockPrisma.transaction.findMany
+      .mockResolvedValueOnce(rows) // the uncategorized read
+      .mockResolvedValueOnce(rows.slice(0, 2)); // what's still uncategorized once learned mappings ran
+    mockPrisma.categoryMapping.findMany.mockResolvedValue([mapping("kroger", "fixed_costs", "Groceries")]);
+
+    const result = await autoCategorizeUncategorized(PLAN, USER);
+
+    const pairWrite = mockPrisma.transaction.updateMany.mock.calls.at(-1)![0];
+    expect([...pairWrite.where.id.in].sort()).toEqual(["c1", "s1"]);
+    expect(pairWrite.data).toEqual({ spendingCategory: "transfer", spendingSubcategory: "Transfer" });
+    expect(mockPrisma.transaction.findMany.mock.invocationCallOrder[1]).toBeGreaterThan(
+      mockPrisma.$transaction.mock.invocationCallOrder[0]
+    );
+    expect(result).toEqual({ total: 3, categorized: 3, transfers: 2 });
+  });
+
+  it("leaves a lone transfer leg uncategorized when the other account isn't in the plan", async () => {
     mockPrisma.transaction.findMany.mockResolvedValue([
-      { id: "t1", description: "ONLINE TRANSFER TO SAVINGS", type: "Debit" },
-      { id: "t2", description: "TRANSFER FROM CHECKING", type: "Credit" },
+      { id: "c1", description: "ONLINE TRANSFER TO SAVINGS", transactionDate: new Date("2026-12-02"), amount: -500, accountType: "checking" },
     ]);
 
     const result = await autoCategorizeUncategorized(PLAN, USER);
 
-    expect(writes()).toHaveLength(1);
-    expect(writes()[0].__args.data).toEqual({ spendingCategory: "transfer", spendingSubcategory: "Transfer" });
-    expect([...writes()[0].__args.where.id.in].sort()).toEqual(["t1", "t2"]);
-    expect(result).toEqual({ total: 2, categorized: 2, transfers: 2 });
+    expect(mockPrisma.transaction.updateMany).not.toHaveBeenCalled();
+    expect(result).toEqual({ total: 1, categorized: 0, transfers: 0 });
   });
 
-  it("lets a learned mapping win over the Transfer rule", async () => {
+  it("applies a learned mapping even to transfer-sounding wording", async () => {
     mockPrisma.transaction.findMany.mockResolvedValue([
       { id: "t1", description: "TRANSFER TO LANDLORD", type: "Debit" },
     ]);

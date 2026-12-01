@@ -3,7 +3,7 @@ import { TRANSFER_CATEGORY, TRANSFER_LABEL } from "@csp/shared";
 import type { CsvTransaction } from "@csp/shared";
 import { AppError } from "../middleware/error-handler.js";
 import { normalizeDescription } from "../utils/normalize.js";
-import { isTransferTransaction } from "../utils/transfer.js";
+import { findTransferPairs, TRANSFER_ACCOUNT_TYPES } from "../utils/transfer.js";
 import { recomputeNetIncome, recomputeNetIncomeForPlans } from "./net-income.service.js";
 import { saveMappingsForTransaction } from "./category-mapping.service.js";
 
@@ -52,20 +52,34 @@ function formatTransaction(t: RawTransactionRow) {
   };
 }
 
-type CategorySuggestion = { spendingCategory: string; spendingSubcategory: string };
-
 /**
- * Decide a category for a not-yet-categorized transaction: the user's own
- * learned mapping always wins; otherwise a bank transfer falls back to the
- * system Transfer category; otherwise there's no suggestion.
+ * Label checking ↔ savings transfer pairs among the plan's uncategorized
+ * transactions (see findTransferPairs). With `newIds`, only pairs that include
+ * at least one of those rows count. The write is guarded with
+ * `spendingCategory: null`, so a row categorized in the meantime keeps what it
+ * was given. Returns the number of pairs labeled.
  */
-function suggestCategory(
-  t: { description: string; type: string },
-  learned: CategorySuggestion | undefined
-): CategorySuggestion | null {
-  if (learned) return { spendingCategory: learned.spendingCategory, spendingSubcategory: learned.spendingSubcategory };
-  if (isTransferTransaction(t)) return { spendingCategory: TRANSFER_CATEGORY, spendingSubcategory: TRANSFER_LABEL };
-  return null;
+async function labelTransferPairs(planId: string, newIds?: ReadonlySet<string>): Promise<number> {
+  const candidates = await prisma.transaction.findMany({
+    where: {
+      import: { spendingPlanId: planId },
+      spendingCategory: null,
+      deletedAt: null,
+      accountType: { in: [...TRANSFER_ACCOUNT_TYPES] },
+    },
+    select: { id: true, transactionDate: true, amount: true, accountType: true, description: true },
+  });
+  const pairs = findTransferPairs(
+    candidates.map((c) => ({ ...c, amount: Number(c.amount) })),
+    newIds
+  );
+  if (pairs.length === 0) return 0;
+
+  await prisma.transaction.updateMany({
+    where: { id: { in: pairs.flat() }, spendingCategory: null },
+    data: { spendingCategory: TRANSFER_CATEGORY, spendingSubcategory: TRANSFER_LABEL },
+  });
+  return pairs.length;
 }
 
 /**
@@ -129,7 +143,7 @@ export async function importTransactions(
         create: validTransactions.map((t) => {
           const key = `${new Date(t.transactionDate).toISOString().split("T")[0]}|${t.description}|${t.amount}`;
           const postDate = new Date(t.postDate);
-          const match = suggestCategory(t, suggestions.get(t.description));
+          const match = suggestions.get(t.description);
           return {
             transactionDate: new Date(t.transactionDate),
             postDate: isNaN(postDate.getTime()) ? new Date(t.transactionDate) : postDate,
@@ -149,11 +163,22 @@ export async function importTransactions(
     include: { transactions: true },
   });
 
+  // Transfers are paired only now that this import's rows exist: the other leg
+  // may have arrived with an earlier import of the other account.
+  const transferPairs = await labelTransferPairs(
+    planId,
+    new Set(importRecord.transactions.map((t) => t.id))
+  );
+  const importedRows =
+    transferPairs > 0
+      ? await prisma.transaction.findMany({ where: { importId: importRecord.id } })
+      : importRecord.transactions;
+
   // Server-side auto-categorize (above) may have tagged newly-imported rows as
   // income, so net income could need recomputing on every import.
   await recomputeNetIncome(planId);
 
-  return importRecord;
+  return { ...importRecord, transactions: importedRows, transferPairs };
 }
 
 /** Soft-delete a single transaction */
@@ -439,7 +464,7 @@ export async function updateTransactionDescription(
 
 /**
  * Categorize ONLY the plan's uncategorized transactions, in one pass, using the
- * user's learned mappings and the Transfer rule. A transaction that already has
+ * user's learned mappings and checking ↔ savings transfer pairing. A transaction that already has
  * a category is never read into the update and never overwritten — the write
  * itself is also guarded with `spendingCategory: null`, so a row categorized
  * between the read and the write (another tab, a click) keeps what it was given.
@@ -474,7 +499,7 @@ export async function autoCategorizeUncategorized(planId: string, userId: string
 async function runAutoCategorize(planId: string, userId: string) {
   const uncategorized = await prisma.transaction.findMany({
     where: { import: { spendingPlanId: planId }, spendingCategory: null, deletedAt: null },
-    select: { id: true, description: true, type: true },
+    select: { id: true, description: true },
   });
   if (uncategorized.length === 0) {
     return { total: 0, categorized: 0, transfers: 0 };
@@ -487,10 +512,14 @@ async function runAutoCategorize(planId: string, userId: string) {
 
   const groups = new Map<string, { spendingCategory: string; spendingSubcategory: string; ids: string[] }>();
   for (const t of uncategorized) {
-    const pick = suggestCategory(t, learned.get(t.description));
+    const pick = learned.get(t.description);
     if (!pick) continue;
     const key = `${pick.spendingCategory}\u0000${pick.spendingSubcategory}`;
-    const group = groups.get(key) ?? { ...pick, ids: [] };
+    const group = groups.get(key) ?? {
+      spendingCategory: pick.spendingCategory,
+      spendingSubcategory: pick.spendingSubcategory,
+      ids: [],
+    };
     group.ids.push(t.id);
     groups.set(key, group);
   }
@@ -511,12 +540,14 @@ async function runAutoCategorize(planId: string, userId: string) {
     await recomputeNetIncome(planId);
   }
 
+  // Whatever learned mappings didn't claim can still be one leg of a
+  // checking ↔ savings transfer whose other leg is already in the plan.
+  const transfers = (await labelTransferPairs(planId)) * 2;
+
   return {
     total: uncategorized.length,
-    categorized: all.reduce((n, g) => n + g.ids.length, 0),
-    transfers: all
-      .filter((g) => g.spendingCategory === TRANSFER_CATEGORY)
-      .reduce((n, g) => n + g.ids.length, 0),
+    categorized: all.reduce((n, g) => n + g.ids.length, 0) + transfers,
+    transfers,
   };
 }
 
@@ -602,7 +633,11 @@ export async function autoCategorize(
 ): Promise<
   Map<string, { spendingCategory: string; spendingSubcategory: string; timesUsed: number }>
 > {
-  const mappings = await prisma.categoryMapping.findMany({ where: { userId } });
+  // Transfer is decided by pairing legs across accounts, never by wording, so a
+  // remembered "transfer" mapping must not label a lone leg.
+  const mappings = await prisma.categoryMapping.findMany({
+    where: { userId, spendingCategory: { not: TRANSFER_CATEGORY } },
+  });
 
   // Pre-index by normalized description for O(1) exact-match lookup. A repeat
   // import (the common case for a returning user) is mostly exact hits on

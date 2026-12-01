@@ -91,6 +91,9 @@ describe("autoCategorize", () => {
     await autoCategorize(USER, ["KROGER", "KROGER #1", "KROGER #2", "SOMETHING ELSE"]);
 
     expect(mockPrisma.categoryMapping.findMany).toHaveBeenCalledTimes(1);
-    expect(mockPrisma.categoryMapping.findMany).toHaveBeenCalledWith({ where: { userId: USER } });
+    // Remembered "transfer" mappings are left out: Transfer comes from pairing accounts, not wording.
+    expect(mockPrisma.categoryMapping.findMany).toHaveBeenCalledWith({
+      where: { userId: USER, spendingCategory: { not: "transfer" } },
+    });
   });
 });

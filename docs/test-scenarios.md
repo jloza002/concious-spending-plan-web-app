@@ -601,7 +601,7 @@ batch went live on Test.
 ### TX4 — Auto-Categorize warns first and only touches uncategorized rows
 - **Given** a plan with some categorized and some uncategorized transactions
 - **When** clicking Auto-Categorize
-- **Then** a confirmation explains it will only fill in uncategorized transactions, leaves categorized ones as they are, marks transfers, and leaves unrecognized rows alone — nothing changes until confirming
+- **Then** a confirmation explains it will only fill in uncategorized transactions, leaves categorized ones as they are, marks matching checking ↔ savings amounts within 3 days as Transfer, and leaves unrecognized rows alone — nothing changes until confirming
 - **When** choosing Cancel
 - **Then** nothing changes
 - **When** confirming
@@ -633,15 +633,25 @@ batch went live on Test.
 - **And** restoring income-tagged rows recomputes Net Monthly Income
 - **And** a request including another account's transaction id restores nothing (404)
 
-### TX7 — Transfers are auto-categorized and kept out of the plan
-- **Given** an import with "ONLINE TRANSFER TO SAVINGS" (−500) and "TRANSFER FROM CHECKING" (+500)
-- **Then** both arrive categorized **Transfer** (indigo chip), the outgoing and the incoming leg
-- **And** neither counts toward Fixed Costs, Income, Savings, or Guilt-Free — plan totals and the dashboard are unchanged by them
-- **And** rows already typed "Adjustment" by the bank (XFER / PARTNERFI / ACCT_) are treated as transfers too
-- **And** a "ZELLE … TRANSFER" deposit is NOT a transfer and can still be tagged Income
-- **And** a learned mapping the user already made for that description wins over the transfer rule
-- **When** running Auto-Categorize on existing uncategorized transfers
-- **Then** they are marked Transfer
+### TX7 — Transfers are matched across checking and savings, and kept out of the plan (revised 2026-11-30)
+Fixtures: [`docs/fixtures/qa-dec-2026-checking.csv`](fixtures/qa-dec-2026-checking.csv) (12 rows) and
+[`docs/fixtures/qa-dec-2026-savings.csv`](fixtures/qa-dec-2026-savings.csv) (5 rows) — four
+transfers each way ($500, $300, $250, $600), plus a "Zelle Transfer to Jordan Smith" and ordinary rows.
+- **Given** a new plan with no transactions
+- **When** importing only the checking file with account type **Checking Account**
+- **Then** nothing is marked Transfer — "Online Transfer to SAV …" and "XFER TO SAVINGS …" rows stay **Uncategorized** (a single account can't prove a transfer, whatever the wording or bank type)
+- **When** importing the savings file with account type **Savings Account**
+- **Then** the banner adds "4 transfers matched between checking and savings"
+- **And** all 8 legs — the 4 just-imported savings rows **and** the 4 checking rows already in the plan — show **Transfer** (indigo chip)
+- **And** "Zelle Transfer to Jordan Smith", paychecks, rent, and the savings interest stay uncategorized
+- **And** no Transfer row counts toward Fixed Costs, Income, Savings, or Guilt-Free — plan totals and the dashboard are unchanged by them
+- **And** a match needs the same amount to the cent, one money-out and one money-in, one in Checking and the other in Savings, dated no more than 3 days apart — two rows in the same account type, a credit-card row, or legs 4+ days apart are not matched
+- **And** two equal transfers in the same month pair one-to-one (closest dates first), never one leg to two
+- **When** a matched pair is set back to Uncategorized and a third, unrelated file is imported
+- **Then** that older pair is not re-labeled (only pairs involving newly imported rows are matched on import)
+- **When** running Auto-Categorize with both legs of a pair uncategorized
+- **Then** they are marked Transfer and the banner counts them under "marked as transfers"
+- **And** choosing Transfer by hand on a row is not learned — the next single-account import of that wording stays uncategorized
 - **And** Transfer is selectable from any row's dropdown (outgoing or incoming) and filterable under Category
 
 ### TX8 — Sum transaction total

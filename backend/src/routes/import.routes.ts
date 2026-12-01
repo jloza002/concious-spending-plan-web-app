@@ -72,7 +72,7 @@ importRoutes.delete("/:id/transactions", async (req, res, next) => {
 
 /**
  * POST /plans/:id/auto-categorize-uncategorized - Categorize this plan's
- * uncategorized transactions (learned mappings + the Transfer rule). Already
+ * uncategorized transactions (learned mappings + transfer pairing). Already
  * categorized transactions are never touched.
  */
 importRoutes.post("/:id/auto-categorize-uncategorized", async (req, res, next) => {

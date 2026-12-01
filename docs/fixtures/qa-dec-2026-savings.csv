@@ -1,0 +1,6 @@
+Transaction Date,Post Date,Description,Category,Type,Amount,Memo
+12/02/2026,12/02/2026,Online Transfer from CHK ...1937 transaction#: 70011,,ACCT_XFER,500.00,
+12/08/2026,12/08/2026,Online Transfer to CHK ...1937 transaction#: 70012,,ACCT_XFER,-300.00,
+12/16/2026,12/16/2026,XFER FROM CHECKING ...1937,,CREDIT,250.00,
+12/22/2026,12/22/2026,Online Transfer to CHK ...1937 transaction#: 70013,,DEBIT,-600.00,
+12/31/2026,12/31/2026,INTEREST PAYMENT,,CREDIT,1.84,

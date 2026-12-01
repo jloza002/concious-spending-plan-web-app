@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * importTransactions: transfers are tagged with the system Transfer category on
- * the way in, the user's learned mappings still win, and a row whose
- * description the user edited is still caught as a duplicate when the bank's
- * original text is imported again.
+ * importTransactions: transfers are only labeled once both legs are in the
+ * plan — a single account's export never labels anything on its own — the
+ * user's learned mappings still apply, and a row whose description the user
+ * edited is still caught as a duplicate when the bank's original text is
+ * imported again.
  */
 const mockPrisma = {
   spendingPlan: { findFirst: vi.fn() },
-  transaction: { findMany: vi.fn() },
+  transaction: { findMany: vi.fn(), updateMany: vi.fn() },
   categoryMapping: { findMany: vi.fn() },
   transactionImport: { create: vi.fn() },
 };
@@ -34,32 +35,101 @@ function csvRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** A row as stored, for the transfer-pairing read. */
+function stored(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    transactionDate: new Date("2026-12-02"),
+    amount: -500,
+    accountType: "checking",
+    description: "Online Transfer to SAV ...4821",
+    ...overrides,
+  };
+}
+
 const created = () =>
   mockPrisma.transactionImport.create.mock.calls[0][0].data.transactions.create as Array<Record<string, any>>;
 
+/** The uncategorized checking/savings rows the pairing step sees after the import is written. */
+let pairingCandidates: ReturnType<typeof stored>[] = [];
+
 beforeEach(() => {
   vi.clearAllMocks();
+  pairingCandidates = [];
   mockPrisma.spendingPlan.findFirst.mockResolvedValue({ id: PLAN });
-  mockPrisma.transaction.findMany.mockResolvedValue([]);
+  mockPrisma.transaction.findMany.mockImplementation(async (args: { where: Record<string, unknown> }) => {
+    if ("accountType" in args.where) return pairingCandidates;
+    if ("importId" in args.where) return [{ id: "refetched" }];
+    return []; // duplicate-detection read
+  });
+  mockPrisma.transaction.updateMany.mockResolvedValue({ count: 0 });
   mockPrisma.categoryMapping.findMany.mockResolvedValue([]);
-  mockPrisma.transactionImport.create.mockResolvedValue({ transactions: [] });
+  mockPrisma.transactionImport.create.mockResolvedValue({ id: "imp-2", transactions: [] });
 });
 
 describe("importTransactions — transfers", () => {
-  it("tags an outgoing and an incoming transfer with the Transfer category", async () => {
+  it("does not label anything from the word 'transfer' alone", async () => {
     await importTransactions(PLAN, USER, [
-      csvRow({ description: "ONLINE TRANSFER TO SAVINGS ...1234", amount: -500 }),
-      csvRow({ description: "TRANSFER FROM CHECKING ...5678", amount: 500, type: "Credit" }),
-      csvRow({ description: "WHOLE FOODS" }),
+      csvRow({ description: "ONLINE TRANSFER TO SAVINGS ...1234", amount: -500, accountType: "checking" }),
+      csvRow({ description: "TRANSFER FROM SAVINGS ...1234", amount: 300, type: "Credit", accountType: "checking" }),
     ]);
 
-    const [out, inbound, groceries] = created();
-    expect(out).toMatchObject({ spendingCategory: "transfer", spendingSubcategory: "Transfer" });
-    expect(inbound).toMatchObject({ spendingCategory: "transfer", spendingSubcategory: "Transfer" });
-    expect(groceries).toMatchObject({ spendingCategory: null, spendingSubcategory: null });
+    for (const row of created()) expect(row.spendingCategory).toBeNull();
   });
 
-  it("a learned mapping beats the transfer rule", async () => {
+  it("with only one account imported, finds no pairs and writes nothing", async () => {
+    mockPrisma.transactionImport.create.mockResolvedValue({ id: "imp-1", transactions: [{ id: "c1" }, { id: "c2" }] });
+    pairingCandidates = [stored("c1"), stored("c2", { amount: 300 })];
+
+    const result = await importTransactions(PLAN, USER, [csvRow(), csvRow()]);
+
+    expect(mockPrisma.transaction.updateMany).not.toHaveBeenCalled();
+    expect(result.transferPairs).toBe(0);
+  });
+
+  it("when the second account is imported, labels both legs — the new row and the existing one", async () => {
+    mockPrisma.transactionImport.create.mockResolvedValue({ id: "imp-2", transactions: [{ id: "s1" }] });
+    pairingCandidates = [
+      stored("c1"), // from the earlier checking import
+      stored("s1", { amount: 500, accountType: "savings", description: "Online Transfer from CHK ...1937" }),
+    ];
+
+    const result = await importTransactions(PLAN, USER, [csvRow({ amount: 500, accountType: "savings" })]);
+
+    expect(mockPrisma.transaction.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          import: { spendingPlanId: PLAN },
+          spendingCategory: null,
+          deletedAt: null,
+          accountType: { in: ["checking", "savings"] },
+        },
+      })
+    );
+    const write = mockPrisma.transaction.updateMany.mock.calls[0][0];
+    expect([...write.where.id.in].sort()).toEqual(["c1", "s1"]);
+    expect(write.where.spendingCategory).toBeNull();
+    expect(write.data).toEqual({ spendingCategory: "transfer", spendingSubcategory: "Transfer" });
+    expect(result.transferPairs).toBe(1);
+    // The response carries the rows as they are after labeling.
+    expect(result.transactions).toEqual([{ id: "refetched" }]);
+  });
+
+  it("never pairs two older rows the user left uncategorized", async () => {
+    mockPrisma.transactionImport.create.mockResolvedValue({ id: "imp-3", transactions: [{ id: "new" }] });
+    pairingCandidates = [
+      stored("old-out"),
+      stored("old-in", { amount: 500, accountType: "savings" }),
+      stored("new", { amount: -42.18, description: "SHELL OIL" }),
+    ];
+
+    const result = await importTransactions(PLAN, USER, [csvRow()]);
+
+    expect(mockPrisma.transaction.updateMany).not.toHaveBeenCalled();
+    expect(result.transferPairs).toBe(0);
+  });
+
+  it("still applies learned mappings on the way in", async () => {
     mockPrisma.categoryMapping.findMany.mockResolvedValue([
       { descriptionNormalized: "transfer to landlord", spendingCategory: "fixed_costs", spendingSubcategory: "Rent / Mortgage", timesUsed: 4 },
     ]);
@@ -69,17 +139,24 @@ describe("importTransactions — transfers", () => {
     expect(created()[0]).toMatchObject({ spendingCategory: "fixed_costs", spendingSubcategory: "Rent / Mortgage" });
   });
 
-  it("does not turn a Zelle you received into a transfer", async () => {
-    await importTransactions(PLAN, USER, [
-      csvRow({ description: "ZELLE TRANSFER FROM J SMITH", amount: 200, type: "Credit" }),
-    ]);
-    expect(created()[0].spendingCategory).toBeNull();
+  it("ignores any remembered 'transfer' mapping, so a lone leg isn't labeled by wording", async () => {
+    await importTransactions(PLAN, USER, [csvRow()]);
+
+    expect(mockPrisma.categoryMapping.findMany).toHaveBeenCalledWith({
+      where: { userId: USER, spendingCategory: { not: "transfer" } },
+    });
   });
 });
 
 describe("importTransactions — duplicates after a description edit", () => {
+  function existingRows(rows: Array<Record<string, unknown>>) {
+    mockPrisma.transaction.findMany.mockImplementation(async (args: { where: Record<string, unknown> }) =>
+      "accountType" in args.where ? [] : rows
+    );
+  }
+
   it("flags the bank's original wording as a duplicate of a row the user renamed", async () => {
-    mockPrisma.transaction.findMany.mockResolvedValue([
+    existingRows([
       {
         transactionDate: new Date("2026-08-07"),
         description: "Amazon",
@@ -99,7 +176,7 @@ describe("importTransactions — duplicates after a description edit", () => {
   });
 
   it("still flags a duplicate by the edited wording too", async () => {
-    mockPrisma.transaction.findMany.mockResolvedValue([
+    existingRows([
       { transactionDate: new Date("2026-08-07"), description: "Amazon", originalDescription: "AMZN Mktp US*2K4TT1", amount: -20 },
     ]);
 

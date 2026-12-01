@@ -1,3 +1,4 @@
+import { TRANSFER_CATEGORY } from "@csp/shared";
 import { prisma } from "../db/client.js";
 import { normalizeDescription } from "../utils/normalize.js";
 import { AppError } from "../middleware/error-handler.js";
@@ -47,6 +48,9 @@ export async function saveMappingFromDescription(
  * Future imports carry the bank's wording, so learning only the edited text
  * would never fire for them; learning only the original would ignore the
  * cleaned-up name the user chose.
+ *
+ * Transfer is never learned: it's decided by pairing legs across accounts, and
+ * a remembered wording would label the next single-account import's lone leg.
  */
 export async function saveMappingsForTransaction(
   userId: string,
@@ -54,6 +58,7 @@ export async function saveMappingsForTransaction(
   spendingCategory: string,
   spendingSubcategory: string
 ) {
+  if (spendingCategory === TRANSFER_CATEGORY) return;
   const seen = new Set<string>();
   for (const text of [tx.description, tx.originalDescription]) {
     if (!text) continue;
